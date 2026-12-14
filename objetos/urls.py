@@ -5,6 +5,7 @@ from .views import (
     CrearReclamoView,
     DetalleObjetoOrganizacionView,
     ListaObjetosOrganizacionView,
+    PanelOrganizacionView,
     RegistrarEntregaView,
 )
 
@@ -12,6 +13,7 @@ app_name = "objetos"
 
 urlpatterns = [
     path("", ListaObjetosOrganizacionView.as_view(), name="lista"),
+    path("panel/", PanelOrganizacionView.as_view(), name="panel"),
     path("<uuid:uuid>/", DetalleObjetoOrganizacionView.as_view(), name="detalle"),
     path("<uuid:uuid>/reclamar/", CrearReclamoView.as_view(), name="reclamar"),
     path(

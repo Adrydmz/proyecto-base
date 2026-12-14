@@ -3,6 +3,9 @@ from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect
 from django.contrib import messages
 from django.views.generic import DetailView, ListView, View
+from django.db.models import Count, Q
+from django.db.models.functions import TruncMonth
+from django.views.generic import TemplateView
 
 from organizaciones.models import Membresia
 from .mixins import OrganizacionRequeridaMixin
@@ -127,3 +130,69 @@ class RegistrarEntregaView(OrganizacionRequeridaMixin, View):
         return redirect(
             "objetos:detalle", slug=self.organizacion.slug, uuid=objeto.uuid
         )
+
+
+class PanelOrganizacionView(OrganizacionRequeridaMixin, TemplateView):
+    template_name = "objetos/panel.html"
+    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        base_qs = ObjetoEncontrado.objects.filter(organizacion=self.organizacion)
+
+        resumen_general = base_qs.aggregate(
+            total_recibidos=Count("id"),
+            total_entregados=Count(
+                "id", filter=Q(estado=ObjetoEncontrado.Estado.ENTREGADO)
+            ),
+            total_donacion=Count(
+                "id", filter=Q(estado=ObjetoEncontrado.Estado.DONACION)
+            ),
+            total_sin_reclamar=Count(
+                "id",
+                filter=Q(
+                    estado__in=[
+                        ObjetoEncontrado.Estado.RECIBIDO,
+                        ObjetoEncontrado.Estado.EN_REVISION,
+                    ]
+                ),
+            ),
+        )
+
+        por_categoria = (
+            base_qs.values("categoria")
+            .annotate(
+                total=Count("id"),
+                entregados=Count(
+                    "id", filter=Q(estado=ObjetoEncontrado.Estado.ENTREGADO)
+                ),
+                sin_reclamar=Count(
+                    "id",
+                    filter=Q(
+                        estado__in=[
+                            ObjetoEncontrado.Estado.RECIBIDO,
+                            ObjetoEncontrado.Estado.EN_REVISION,
+                        ]
+                    ),
+                ),
+            )
+            .order_by("categoria")
+        )
+
+        por_mes = (
+            base_qs.annotate(periodo=TruncMonth("fecha_hallazgo"))
+            .values("periodo")
+            .annotate(
+                total=Count("id"),
+                entregados=Count(
+                    "id", filter=Q(estado=ObjetoEncontrado.Estado.ENTREGADO)
+                ),
+                donacion=Count("id", filter=Q(estado=ObjetoEncontrado.Estado.DONACION)),
+            )
+            .order_by("-periodo")
+        )
+
+        context["resumen_general"] = resumen_general
+        context["por_categoria"] = por_categoria
+        context["por_mes"] = por_mes
+        return context
