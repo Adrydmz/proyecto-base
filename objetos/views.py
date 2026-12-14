@@ -1,15 +1,22 @@
-from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import ValidationError
-from django.shortcuts import get_object_or_404, redirect
+import json
+import stripe
 from django.contrib import messages
-from django.views.generic import DetailView, ListView, View
-from django.db.models import Count, Q
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.postgres.lookups import Unaccent
+from django.core.exceptions import ValidationError
+from django.db.models import Count, F, Q
 from django.db.models.functions import TruncMonth
-from django.views.generic import TemplateView
+from django.http import HttpResponse, HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from django.views.generic import DetailView, ListView, TemplateView, View
+from .cache_utils import obtener_resumen_organizacion
 
 from organizaciones.models import Membresia
 from .mixins import OrganizacionRequeridaMixin
-from .models import ObjetoEncontrado, Reclamo
+from .models import EtiquetaObjeto, ObjetoEncontrado, Reclamo
+from .pagos import construir_y_validar_evento_webhook, procesar_evento_stripe
 from .services import aprobar_reclamo, crear_reclamo, registrar_entrega
 
 
@@ -30,7 +37,53 @@ class ListaObjetosOrganizacionView(OrganizacionRequeridaMixin, ListView):
                     self.request.user if self.request.user.is_authenticated else None
                 )
             )
-        return qs
+
+        q = self.request.GET.get("q", "").strip()
+        categoria = self.request.GET.get("categoria", "").strip()
+        estado = self.request.GET.get("estado", "").strip()
+        etiqueta = self.request.GET.get("etiqueta", "").strip()
+
+        if q:
+            qs = qs.annotate(
+                titulo_sin_acento=Unaccent(F("titulo")),
+                descripcion_sin_acento=Unaccent(F("descripcion")),
+                color_sin_acento=Unaccent(F("color")),
+                lugar_sin_acento=Unaccent(F("lugar_hallazgo")),
+            ).filter(
+                Q(titulo__icontains=q)
+                | Q(titulo_sin_acento__icontains=q)
+                | Q(descripcion__icontains=q)
+                | Q(descripcion_sin_acento__icontains=q)
+                | Q(color__icontains=q)
+                | Q(color_sin_acento__icontains=q)
+                | Q(lugar_hallazgo__icontains=q)
+                | Q(lugar_sin_acento__icontains=q)
+            )
+
+        if categoria:
+            qs = qs.filter(categoria=categoria)
+        if estado:
+            qs = qs.filter(estado=estado)
+        if etiqueta:
+            qs = qs.filter(etiquetas__id=etiqueta)
+
+        return qs.distinct()
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        params = self.request.GET.copy()
+        params.pop("page", None)
+        context["querystring_filtros"] = params.urlencode()
+        context["categorias"] = ObjetoEncontrado.Categoria.choices
+        context["estados"] = ObjetoEncontrado.Estado.choices
+        context["etiquetas"] = EtiquetaObjeto.objects.all()
+        context["filtros_actuales"] = {
+            "q": self.request.GET.get("q", ""),
+            "categoria": self.request.GET.get("categoria", ""),
+            "estado": self.request.GET.get("estado", ""),
+            "etiqueta": self.request.GET.get("etiqueta", ""),
+        }
+        return context
 
 
 class DetalleObjetoOrganizacionView(OrganizacionRequeridaMixin, DetailView):
@@ -195,4 +248,33 @@ class PanelOrganizacionView(OrganizacionRequeridaMixin, TemplateView):
         context["resumen_general"] = resumen_general
         context["por_categoria"] = por_categoria
         context["por_mes"] = por_mes
+        return context
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class WebhookStripeView(View):
+    def post(self, request):
+        sig_header = request.META.get("HTTP_STRIPE_SIGNATURE", "")
+        try:
+            evento = construir_y_validar_evento_webhook(request.body, sig_header)
+        except (ValueError, stripe.error.SignatureVerificationError):
+            return HttpResponseBadRequest("Firma o payload de webhook inválido.")
+
+        if isinstance(evento, str):
+            evento = json.loads(evento)
+
+        procesar_evento_stripe(evento)
+        return HttpResponse(status=200)
+
+
+class PanelOrganizacionView(OrganizacionRequeridaMixin, TemplateView):
+    template_name = "objetos/panel.html"
+    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        resumen = obtener_resumen_organizacion(self.organizacion.id)
+        context["resumen_general"] = resumen["resumen_general"]
+        context["por_categoria"] = resumen["por_categoria"]
+        context["por_mes"] = resumen["por_mes"]
         return context

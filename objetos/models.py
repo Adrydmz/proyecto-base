@@ -217,3 +217,32 @@ class EntregaObjeto(models.Model):
     monto_envio_mxn = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     envio_pagado = models.BooleanField(default=False)
     entregado_en = models.DateTimeField(auto_now_add=True)
+
+
+class SolicitudEnvioPago(models.Model):
+    class EstadoPago(models.TextChoices):
+        PENDIENTE = "pendiente", "Pendiente"
+        PAGADO = "pagado", "Pagado"
+        FALLIDO = "fallido", "Fallido"
+        EXPIRADO = "expirado", "Expirado"
+
+    reclamo = models.OneToOneField(
+        Reclamo,
+        on_delete=models.CASCADE,
+        related_name="solicitud_envio_pago",
+    )
+    direccion_envio = models.CharField(max_length=255)
+    monto_mxn = models.DecimalField(max_digits=8, decimal_places=2)
+    estado = models.CharField(
+        max_length=15, choices=EstadoPago.choices, default=EstadoPago.PENDIENTE
+    )
+    stripe_session_id = models.CharField(max_length=255, blank=True, db_index=True)
+    stripe_payment_intent_id = models.CharField(max_length=255, blank=True)
+    pagado_en = models.DateTimeField(null=True, blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+
+class EventoWebhookStripe(models.Model):
+    stripe_event_id = models.CharField(max_length=255, unique=True)
+    tipo_evento = models.CharField(max_length=120)
+    procesado_en = models.DateTimeField(auto_now_add=True)

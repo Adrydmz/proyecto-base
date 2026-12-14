@@ -4,6 +4,16 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
+from datetime import date
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from organizaciones.models import Organizacion
+from .cache_utils import invalidar_resumen_organizacion, obtener_resumen_organizacion
+from .models import ObjetoEncontrado
+
 
 from organizaciones.models import Membresia, Organizacion
 from .models import HistorialEstadoObjeto, ObjetoEncontrado, Reclamo
@@ -15,6 +25,81 @@ from .services import (
 )
 
 Usuario = get_user_model()
+User = get_user_model()
+
+
+class CacheResumenYConsultasTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.usuario = User.objects.create_user(
+            username="operador_test",
+            password="Password123!",
+        )
+        self.org_a = Organizacion.objects.create(
+            nombre="Org Norte",
+            slug="org-norte",
+            creada_por=self.usuario,
+        )
+        self.org_b = Organizacion.objects.create(
+            nombre="Org Sur",
+            slug="org-sur",
+            creada_por=self.usuario,
+        )
+        self.objeto_a = ObjetoEncontrado.objects.create(
+            organizacion=self.org_a,
+            registrado_por=self.usuario,
+            titulo="Mochila negra",
+            categoria=ObjetoEncontrado.Categoria.MOCHILA,
+            descripcion="Mochila con cierre frontal",
+            color="negro",
+            lugar_hallazgo="Recepción",
+            fecha_hallazgo=timezone.now(),
+            estado=ObjetoEncontrado.Estado.RECIBIDO,
+        )
+
+    def test_resumen_usa_cache_y_hace_cero_queries_en_segunda_lectura(self):
+        invalidar_resumen_organizacion(self.org_a.id)
+
+        # Primera lectura: calcula y guarda en caché
+        with self.assertNumQueries(3):
+            resumen_1 = obtener_resumen_organizacion(self.org_a.id)
+
+        # Segunda lectura: responde directo de caché sin tocar la BD
+        with self.assertNumQueries(0):
+            resumen_2 = obtener_resumen_organizacion(self.org_a.id)
+
+        self.assertEqual(resumen_1["resumen_general"]["total_recibidos"], 1)
+        self.assertEqual(resumen_2["resumen_general"]["total_recibidos"], 1)
+
+    def test_senal_invalida_cache_al_crear_o_actualizar_objeto(self):
+        # Llena caché inicial
+        obtener_resumen_organizacion(self.org_a.id)
+        with self.assertNumQueries(0):
+            inicial = obtener_resumen_organizacion(self.org_a.id)
+        self.assertEqual(inicial["resumen_general"]["total_recibidos"], 1)
+
+        # Crear otro objeto dispara post_save -> invalida caché de org_a
+        ObjetoEncontrado.objects.create(
+            organizacion=self.org_a,
+            registrado_por=self.usuario,
+            titulo="Llaves con llavero",
+            descripcion="Dos llaves metálicas",
+            color="plateado",
+            lugar_hallazgo="Estacionamiento",
+            fecha_hallazgo=timezone.now(),
+            estado=ObjetoEncontrado.Estado.RECIBIDO,
+        )
+
+        # Siguiente lectura debe recalcular y reflejar 2 objetos
+        actualizado = obtener_resumen_organizacion(self.org_a.id)
+        self.assertEqual(actualizado["resumen_general"]["total_recibidos"], 2)
+
+    def test_cache_aislada_por_organizacion(self):
+        resumen_a = obtener_resumen_organizacion(self.org_a.id)
+        resumen_b = obtener_resumen_organizacion(self.org_b.id)
+
+        self.assertEqual(resumen_a["resumen_general"]["total_recibidos"], 1)
+        self.assertEqual(resumen_b["resumen_general"]["total_recibidos"], 0)
 
 
 class ReglasObjetosPerdidosTest(TestCase):
@@ -145,3 +230,32 @@ class ReglasObjetosPerdidosTest(TestCase):
         )
         self.assertEqual(self.objeto.estado, ObjetoEncontrado.Estado.EN_REVISION)
         self.assertEqual(self.objeto.historial.count(), 1)
+
+
+def test_cache_resumen_y_control_de_consultas(self):
+    invalidar_resumen_organizacion(self.org.id)
+
+    # Primera lectura: calcula y guarda en caché
+    with self.assertNumQueries(3):
+        primer_resumen = obtener_resumen_organizacion(self.org.id)
+
+    # Segunda lectura: sale de caché sin golpear la BD
+    with self.assertNumQueries(0):
+        segundo_resumen = obtener_resumen_organizacion(self.org.id)
+
+    self.assertEqual(primer_resumen["resumen_general"]["total_recibidos"], 1)
+    self.assertEqual(segundo_resumen["resumen_general"]["total_recibidos"], 1)
+
+    # Al cambiar estado e invalidar, vuelve a consultar y refleja el cambio
+    cambiar_estado_objeto(
+        self.objeto,
+        ObjetoEncontrado.Estado.EN_REVISION,
+        self.personal_a,
+        "Pasa a revisión",
+    )
+    invalidar_resumen_organizacion(self.org.id)
+
+    with self.assertNumQueries(3):
+        tercer_resumen = obtener_resumen_organizacion(self.org.id)
+
+    self.assertEqual(tercer_resumen["resumen_general"]["total_sin_reclamar"], 1)
