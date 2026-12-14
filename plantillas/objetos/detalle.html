@@ -1,0 +1,74 @@
+{% extends "_base.html" %}
+
+{% block content %}
+<div class="container py-4">
+  <a href="{% url 'objetos:lista' slug=organizacion.slug %}" class="btn btn-sm btn-outline-secondary mb-3">
+    ← Volver al listado
+  </a>
+
+  {% if messages %}
+    {% for message in messages %}
+      <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="card mb-4">
+    <div class="card-body">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <h1 class="h4">{{ objeto.titulo }}</h1>
+          <p class="text-muted mb-2">
+            Estado: <strong>{{ objeto.get_estado_display }}</strong> ·
+            Categoría: {{ objeto.get_categoria_display }} ·
+            Color: {{ objeto.color }} ·
+            Lugar: {{ objeto.lugar_hallazgo }}
+          </p>
+        </div>
+        {% if objeto.es_de_valor %}
+          <span class="badge bg-warning text-dark">Requiere identificación para reclamar</span>
+        {% endif %}
+      </div>
+      {% if objeto.descripcion %}
+        <p class="mb-0">{{ objeto.descripcion }}</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header">Reclamar objeto</div>
+    <div class="card-body">
+      <form method="post" enctype="multipart/form-data" action="{% url 'objetos:reclamar' slug=organizacion.slug uuid=objeto.uuid %}">
+        {% csrf_token %}
+        <div class="mb-3">
+          <label class="form-label">Respuestas de verificación</label>
+          <textarea name="respuestas_dadas" rows="3" class="form-control" required></textarea>
+        </div>
+        {% if objeto.es_de_valor %}
+          <div class="mb-3">
+            <label class="form-label">Identificación oficial (obligatoria en objetos de valor)</label>
+            <input type="file" name="identificacion" class="form-control" required>
+          </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary">Enviar reclamo</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">Historial de estados</div>
+    <ul class="list-group list-group-flush">
+      {% for item in objeto.historial.all %}
+        <li class="list-group-item">
+          <strong>{{ item.estado_anterior|default:"—" }} → {{ item.estado_nuevo }}</strong>
+          <div class="small text-muted">
+            {{ item.comentario }} · {{ item.cambiado_en }}
+            {% if item.cambiado_por %} · por {{ item.cambiado_por }}{% endif %}
+          </div>
+        </li>
+      {% empty %}
+        <li class="list-group-item text-muted">Sin movimientos en el historial aún.</li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endblock %}
