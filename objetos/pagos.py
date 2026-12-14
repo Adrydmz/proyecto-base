@@ -10,9 +10,19 @@ from .services import calcular_tarifa_envio
 
 
 def _configurar_stripe():
-    if not settings.STRIPE_SECRET_KEY:
+    secret_key = getattr(settings, "STRIPE_SECRET_KEY", "") or ""
+    if not secret_key:
         raise ValidationError("Falta configurar STRIPE_SECRET_KEY en el entorno.")
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    stripe.api_key = secret_key
+
+
+def _descripcion_envio(objeto) -> str:
+    partes = []
+    if hasattr(objeto, "get_zona_envio_display"):
+        partes.append(f"Zona: {objeto.get_zona_envio_display()}")
+    if hasattr(objeto, "get_tamano_display"):
+        partes.append(f"Tamaño: {objeto.get_tamano_display()}")
+    return " · ".join(partes) if partes else f"Objeto #{objeto.pk}"
 
 
 @transaction.atomic
@@ -24,11 +34,20 @@ def crear_sesion_checkout_envio(
             "Solo se puede generar pago de envío para un reclamo aprobado."
         )
 
-    direccion_limpia = direccion_envio.strip()
+    existente = SolicitudEnvioPago.objects.filter(reclamo=reclamo).first()
+    if existente and existente.estado == SolicitudEnvioPago.EstadoPago.PAGADO:
+        raise ValidationError("El envío para este reclamo ya fue pagado.")
+
+    direccion_limpia = (direccion_envio or "").strip()
     if not direccion_limpia:
         raise ValidationError("Debes indicar una dirección de envío.")
 
-    monto_mxn = calcular_tarifa_envio(reclamo.objeto)
+    tarifa_raw = calcular_tarifa_envio(reclamo.objeto)
+    monto_mxn = (
+        tarifa_raw if isinstance(tarifa_raw, Decimal) else Decimal(str(tarifa_raw))
+    )
+    if monto_mxn <= Decimal("0"):
+        raise ValidationError("El monto de envío debe ser mayor a cero.")
     monto_centavos = int((monto_mxn * Decimal("100")).quantize(Decimal("1")))
 
     solicitud, _ = SolicitudEnvioPago.objects.update_or_create(
@@ -52,7 +71,7 @@ def crear_sesion_checkout_envio(
                     "unit_amount": monto_centavos,
                     "product_data": {
                         "name": f"Envío: {reclamo.objeto.titulo}",
-                        "description": f"Zona: {reclamo.objeto.get_zona_envio_display()} · Tamaño: {reclamo.objeto.get_tamano_display()}",
+                        "description": _descripcion_envio(reclamo.objeto),
                     },
                 },
                 "quantity": 1,
@@ -66,26 +85,30 @@ def crear_sesion_checkout_envio(
         cancel_url=cancel_url,
     )
 
-    solicitud.stripe_session_id = sesion.id
+    sesion_id = (
+        sesion.get("id") if isinstance(sesion, dict) else getattr(sesion, "id", "")
+    )
+    solicitud.stripe_session_id = sesion_id or ""
     solicitud.save(update_fields=["stripe_session_id"])
     return solicitud, sesion
 
 
 def construir_y_validar_evento_webhook(payload_bytes: bytes, sig_header: str):
-    if not settings.STRIPE_WEBHOOK_SECRET:
+    webhook_secret = getattr(settings, "STRIPE_WEBHOOK_SECRET", "") or ""
+    if not webhook_secret:
         raise ValueError("Falta STRIPE_WEBHOOK_SECRET")
     return stripe.Webhook.construct_event(
         payload=payload_bytes,
         sig_header=sig_header,
-        secret=settings.STRIPE_WEBHOOK_SECRET,
+        secret=webhook_secret,
     )
 
 
 @transaction.atomic
 def procesar_evento_stripe(evento: dict) -> bool:
     """Devuelve True si el evento se procesó ahora; False si ya existía (idempotente)."""
-    event_id = evento.get("id", "")
-    tipo = evento.get("type", "")
+    event_id = evento.get("id") or ""
+    tipo = evento.get("type") or ""
     if not event_id:
         return False
 
@@ -96,9 +119,11 @@ def procesar_evento_stripe(evento: dict) -> bool:
     if not creado:
         return False
 
-    data_obj = evento.get("data", {}).get("object", {})
-    session_id = data_obj.get("id", "")
-    payment_intent = data_obj.get("payment_intent", "")
+    data = evento.get("data") or {}
+    data_obj = data.get("object") or {}
+    session_id = data_obj.get("id") or ""
+    raw_pi = data_obj.get("payment_intent")
+    payment_intent = raw_pi.get("id") if isinstance(raw_pi, dict) else (raw_pi or "")
 
     if tipo in {
         "checkout.session.completed",

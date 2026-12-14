@@ -1,0 +1,14 @@
+{% extends "_base.html" %}
+
+{% block title %}Organizaciones{% endblock %}
+
+{% block content %}
+<h1>Organizaciones</h1>
+<ul>
+  {% for org in object_list %}
+    <li>{{ org.nombre }}</li>
+  {% empty %}
+    <li>No hay organizaciones registradas.</li>
+  {% endfor %}
+</ul>
+{% endblock %}
