@@ -1,14 +1,31 @@
 {% extends "_base.html" %}
 
-{% block title %}Organizaciones{% endblock %}
+{% block titulo %}Organizaciones{% endblock titulo %}
 
-{% block content %}
-<h1>Organizaciones</h1>
-<ul>
-  {% for org in object_list %}
-    <li>{{ org.nombre }}</li>
-  {% empty %}
-    <li>No hay organizaciones registradas.</li>
-  {% endfor %}
-</ul>
-{% endblock %}
+{% block contenido %}
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Organizaciones</h1>
+    <a href="{% url 'organizaciones:crear' %}" class="btn btn-primary">+ Nueva organización</a>
+  </div>
+
+  <div class="row g-3">
+    {% for org in object_list %}
+      <div class="col-12 col-md-6 col-lg-4">
+        <div class="card h-100">
+          <div class="card-body d-flex flex-column">
+            <h2 class="h5 card-title">{{ org.nombre }}</h2>
+            <p class="text-muted small mb-3">/o/{{ org.slug }}/</p>
+            <div class="mt-auto d-flex flex-wrap gap-2">
+              <a href="{% url 'objetos:lista' slug=org.slug %}" class="btn btn-sm btn-primary">Ver objetos</a>
+              <a href="{% url 'objetos:panel' slug=org.slug %}" class="btn btn-sm btn-outline-secondary">Panel</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% empty %}
+      <div class="col-12">
+        <p class="text-muted">No hay organizaciones registradas aún.</p>
+      </div>
+    {% endfor %}
+  </div>
+{% endblock contenido %}

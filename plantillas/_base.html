@@ -26,8 +26,14 @@
       </button>
       <div class="collapse navbar-collapse" id="menu">
         <ul class="navbar-nav me-auto">
-          {# Enlaces de tu proyecto, por ejemplo: #}
-          {# <li class="nav-item"><a class="nav-link" href="{% url 'lista_citas' %}">Citas</a></li> #}
+          {% if user.is_authenticated %}
+            <li class="nav-item">
+              <a class="nav-link" href="{% url 'organizaciones:lista' %}">Organizaciones</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link" href="{% url 'organizaciones:crear' %}">Nueva organización</a>
+            </li>
+          {% endif %}
         </ul>
         <ul class="navbar-nav">
           {% if user.is_authenticated %}
