@@ -1,43 +1,74 @@
 {% extends "_base.html" %}
 
-{% block titulo %}{{ organizacion.nombre }} · Objetos{% endblock titulo %}
+{% block titulo %}{{ organizacion.nombre|default:"Objetos" }} · Objetos{% endblock titulo %}
 
 {% block contenido %}
 <div class="container py-4">
-  <div class="d-flex justify-content-between align-items-center mb-3">
-    <div>
-      <h1 class="h3 mb-0">{{ organizacion.nombre }}</h1>
-      <small class="text-muted">{{ organizacion.get_tipo_display }} · /o/{{ organizacion.slug }}/objetos/</small>
+  {% with org_slug=organizacion.slug|default:view.kwargs.slug %}
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div>
+        <h1 class="h3 mb-0">{{ organizacion.nombre|default:org_slug }}</h1>
+        <small class="text-muted">
+          {% if organizacion %}{{ organizacion.get_tipo_display }} · {% endif %}/o/{{ org_slug }}/objetos/
+        </small>
+      </div>
+      {% if org_slug %}
+        <a href="{% url 'objetos:panel' slug=org_slug %}" class="btn btn-primary">Panel de gestión</a>
+      {% endif %}
     </div>
-    <a href="{% url 'objetos:panel' slug=organizacion.slug %}" class="btn btn-primary">Panel de gestión</a>
-  </div>
 
-  <div class="row g-3">
-    {% for objeto in objetos %}
-      <div class="col-12 col-md-6 col-lg-4">
-        <div class="card h-100">
-          {% if objeto.foto and not objeto.es_de_valor %}
-            <img src="{{ objeto.foto.url }}" class="card-img-top" alt="{{ objeto.titulo }}">
-          {% endif %}
-          <div class="card-body">
-            <span class="badge bg-secondary mb-2">{{ objeto.get_estado_display }}</span>
-            {% if objeto.es_de_valor %}
-              <span class="badge bg-warning text-dark mb-2">Objeto de valor</span>
+    <form method="get" class="row g-2 mb-4">
+      <div class="col-12 col-md-4">
+        <input type="text" name="q" value="{{ filtros_actuales.q }}" class="form-control" placeholder="Buscar por título, color, lugar...">
+      </div>
+      <div class="col-6 col-md-3">
+        <select name="categoria" class="form-select">
+          <option value="">Todas las categorías</option>
+          {% for valor, etiqueta_cat in categorias %}
+            <option value="{{ valor }}" {% if filtros_actuales.categoria == valor %}selected{% endif %}>{{ etiqueta_cat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-3">
+        <select name="estado" class="form-select">
+          <option value="">Todos los estados</option>
+          {% for valor, etiqueta_est in estados %}
+            <option value="{{ valor }}" {% if filtros_actuales.estado == valor %}selected{% endif %}>{{ etiqueta_est }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-2 d-grid">
+        <button type="submit" class="btn btn-outline-primary">Filtrar</button>
+      </div>
+    </form>
+
+    <div class="row g-3">
+      {% for objeto in objetos %}
+        <div class="col-12 col-md-6 col-lg-4">
+          <div class="card h-100">
+            {% if objeto.foto and not objeto.es_de_valor %}
+              <img src="{{ objeto.foto.url }}" class="card-img-top" alt="{{ objeto.titulo }}">
             {% endif %}
-            <h2 class="h5 card-title">{{ objeto.titulo }}</h2>
-            <p class="card-text small text-muted mb-2">
-              Categoría: {{ objeto.get_categoria_display }} · Color: {{ objeto.color }}<br>
-              Lugar: {{ objeto.lugar_hallazgo }}
-            </p>
-            <a href="{% url 'objetos:detalle' slug=organizacion.slug uuid=objeto.uuid %}" class="btn btn-sm btn-primary">
-              Ver detalle
-            </a>
+            <div class="card-body">
+              <span class="badge bg-secondary mb-2">{{ objeto.get_estado_display }}</span>
+              {% if objeto.es_de_valor %}
+                <span class="badge bg-warning text-dark mb-2">Objeto de valor</span>
+              {% endif %}
+              <h2 class="h5 card-title">{{ objeto.titulo }}</h2>
+              <p class="card-text small text-muted mb-2">
+                Categoría: {{ objeto.get_categoria_display }} · Color: {{ objeto.color }}<br>
+                Lugar: {{ objeto.lugar_hallazgo }}
+              </p>
+              <a href="{% url 'objetos:detalle' slug=org_slug uuid=objeto.uuid %}" class="btn btn-sm btn-primary">
+                Ver detalle
+              </a>
+            </div>
           </div>
         </div>
-      </div>
-    {% empty %}
-      <p class="text-muted">No hay objetos registrados en esta organización.</p>
-    {% endfor %}
-  </div>
+      {% empty %}
+        <p class="text-muted">No hay objetos registrados en esta organización.</p>
+      {% endfor %}
+    </div>
+  {% endwith %}
 </div>
 {% endblock contenido %}
