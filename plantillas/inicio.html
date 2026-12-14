@@ -3,10 +3,51 @@
 {% block titulo %}Inicio{% endblock titulo %}
 
 {% block contenido %}
-  <h1>Mi proyecto</h1>
-  {% if user.is_authenticated %}
-    <p>Hola, {{ user.email }}. Qué bueno verte de nuevo.</p>
-  {% else %}
-    <p>Te damos la bienvenida.</p>
-  {% endif %}
+  <div class="py-4">
+    <h1 class="mb-3">Objetos Perdidos</h1>
+
+    {% if user.is_authenticated %}
+      <p class="lead mb-4">Hola, {{ user.email }}. Qué bueno verte de nuevo.</p>
+
+      <div class="row g-3">
+        <div class="col-md-6">
+          <div class="card h-100">
+            <div class="card-body d-flex flex-column">
+              <h2 class="h5 card-title">Mis organizaciones</h2>
+              <p class="card-text text-muted">
+                Consulta las organizaciones a las que perteneces y administra sus objetos registrados.
+              </p>
+              <div class="mt-auto">
+                <a href="{% url 'organizaciones:lista' %}" class="btn btn-primary">
+                  Ver organizaciones
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-md-6">
+          <div class="card h-100">
+            <div class="card-body d-flex flex-column">
+              <h2 class="h5 card-title">Crear organización</h2>
+              <p class="card-text text-muted">
+                Da de alta una nueva organización para comenzar a registrar y gestionar objetos perdidos.
+              </p>
+              <div class="mt-auto">
+                <a href="{% url 'organizaciones:crear' %}" class="btn btn-outline-primary">
+                  + Nueva organización
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% else %}
+      <p class="lead mb-4">Gestiona y reclama objetos perdidos por organización.</p>
+      <div class="d-flex gap-2">
+        <a href="{% url 'account_login' %}" class="btn btn-primary">Iniciar sesión</a>
+        <a href="{% url 'account_signup' %}" class="btn btn-outline-secondary">Registrarse</a>
+      </div>
+    {% endif %}
+  </div>
 {% endblock contenido %}
