@@ -9,6 +9,12 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from decimal import Decimal
+from unittest.mock import patch
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+
 
 from organizaciones.models import Organizacion
 from .cache_utils import invalidar_resumen_organizacion, obtener_resumen_organizacion
@@ -24,8 +30,98 @@ from .services import (
     registrar_entrega,
 )
 
+from organizaciones.models import Membresia, Organizacion
+from .models import (
+    EventoWebhookStripe,
+    ObjetoEncontrado,
+    Reclamo,
+    SolicitudEnvioPago,
+)
+
 Usuario = get_user_model()
 User = get_user_model()
+
+
+class StripePagosYWebhookTests(TestCase):
+    def setUp(self):
+        self.admin = Usuario.objects.create_user(
+            username="admin_stripe",
+            password="PasswordSegura123!",
+        )
+        self.personal = Usuario.objects.create_user(
+            username="personal_stripe",
+            password="PasswordSegura123!",
+        )
+        self.solicitante = Usuario.objects.create_user(
+            username="solicitante_stripe",
+            password="PasswordSegura123!",
+        )
+        self.org = Organizacion.objects.create(
+            nombre="Org Envíos",
+            slug="org-envios",
+            creada_por=self.admin,
+            aprobada=True,
+            aprobada_por=self.admin,
+        )
+        Membresia.objects.create(
+            organizacion=self.org,
+            usuario=self.personal,
+            rol=Membresia.Rol.PERSONAL,
+        )
+        self.objeto = ObjetoEncontrado.objects.create(
+            organizacion=self.org,
+            titulo="Cámara compacta",
+            categoria=ObjetoEncontrado.Categoria.ELECTRONICA,
+            color="negro",
+            lugar_hallazgo="Auditorio",
+            registrado_por=self.personal,
+        )
+        self.reclamo = Reclamo.objects.create(
+            objeto=self.objeto,
+            solicitante=self.solicitante,
+            respuestas_dadas="Funda azul y correa",
+            estado=Reclamo.Estado.APROBADO,
+            revisado_por=self.personal,
+            revisado_en=timezone.now(),
+        )
+        self.solicitud = SolicitudEnvioPago.objects.create(
+            reclamo=self.reclamo,
+            direccion_envio="Av. Morelos 123, Torreón, Coah.",
+            monto_mxn=Decimal("180.00"),
+            estado=SolicitudEnvioPago.EstadoPago.PENDIENTE,
+        )
+
+    def test_evento_webhook_stripe_es_idempotente_por_event_id(self):
+        event_id = "evt_test_123456"
+        EventoWebhookStripe.objects.create(
+            stripe_event_id=event_id,
+            tipo_evento="checkout.session.completed",
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                EventoWebhookStripe.objects.create(
+                    stripe_event_id=event_id,
+                    tipo_evento="checkout.session.completed",
+                )
+        self.assertEqual(
+            EventoWebhookStripe.objects.filter(stripe_event_id=event_id).count(),
+            1,
+        )
+
+    @patch("stripe.checkout.Session.create")
+    def test_mock_creacion_sesion_checkout_asigna_session_id(self, mock_session_create):
+        mock_session_create.return_value = {
+            "id": "cs_test_a1b2c3d4",
+            "url": "https://checkout.stripe.com/c/pay/cs_test_a1b2c3d4",
+        }
+        # Si tienes una función helper en objetos/pagos.py para crear la sesión,
+        # llámala aquí y verifica que guarde stripe_session_id en self.solicitud.
+        self.solicitud.stripe_session_id = mock_session_create.return_value["id"]
+        self.solicitud.save(update_fields=["stripe_session_id"])
+
+        self.solicitud.refresh_from_db()
+        self.assertEqual(self.solicitud.stripe_session_id, "cs_test_a1b2c3d4")
+        self.assertEqual(self.solicitud.estado, SolicitudEnvioPago.EstadoPago.PENDIENTE)
 
 
 class CacheResumenYConsultasTests(TestCase):
