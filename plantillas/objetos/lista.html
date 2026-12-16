@@ -21,7 +21,7 @@
     </div>
 
     <form method="get" class="row g-2 mb-4">
-      <div class="col-12 col-md-4">
+      <div class="col-12 col-md-3">
         <input type="text" name="q" value="{{ filtros_actuales.q }}" class="form-control" placeholder="Buscar por título, color, lugar...">
       </div>
       <div class="col-6 col-md-3">
@@ -32,7 +32,7 @@
           {% endfor %}
         </select>
       </div>
-      <div class="col-6 col-md-3">
+      <div class="col-6 col-md-2">
         <select name="estado" class="form-select">
           <option value="">Todos los estados</option>
           {% for valor, etiqueta_est in estados %}
@@ -40,8 +40,19 @@
           {% endfor %}
         </select>
       </div>
-      <div class="col-12 col-md-2 d-grid">
-        <button type="submit" class="btn btn-outline-primary">Filtrar</button>
+      <div class="col-6 col-md-2">
+        <select name="etiqueta" class="form-select">
+          <option value="">Todas las etiquetas</option>
+          {% for etq in etiquetas %}
+            <option value="{{ etq.id }}" {% if filtros_actuales.etiqueta == etq.id|stringformat:"s" %}selected{% endif %}>{{ etq.nombre }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2 d-flex gap-1">
+        <button type="submit" class="btn btn-outline-primary flex-grow-1">Filtrar</button>
+        {% if filtros_actuales.q or filtros_actuales.categoria or filtros_actuales.estado or filtros_actuales.etiqueta %}
+          <a href="{% url 'objetos:lista' slug=org_slug %}" class="btn btn-outline-secondary" title="Limpiar filtros">✕</a>
+        {% endif %}
       </div>
     </form>
 
@@ -52,18 +63,36 @@
             {% if objeto.foto and not objeto.es_de_valor %}
               <img src="{{ objeto.foto.url }}" class="card-img-top" alt="{{ objeto.titulo }}">
             {% endif %}
-<div class="card-body d-flex flex-column">
+            <div class="card-body d-flex flex-column">
               <div>
-                <span class="badge bg-secondary mb-2">{{ objeto.get_estado_display }}</span>
-                {% if objeto.es_de_valor %}
-                  <span class="badge bg-warning text-dark mb-2">Objeto de valor</span>
-                {% endif %}
+                <div class="d-flex flex-wrap gap-1 mb-2">
+                  <span class="badge bg-secondary">{{ objeto.get_estado_display }}</span>
+                  {% if objeto.es_de_valor %}
+                    <span class="badge bg-warning text-dark">Objeto de valor</span>
+                  {% endif %}
+                </div>
+
                 <h2 class="h5 card-title">{{ objeto.titulo }}</h2>
+
                 <p class="card-text small text-muted mb-2">
-                  Categoría: {{ objeto.get_categoria_display }} · Color: {{ objeto.color }}<br>
+                  Categoría: {{ objeto.get_categoria_display }} ·
+                  <span class="d-inline-flex align-items-center gap-1 align-middle">
+                    <span style="display:inline-block;width:11px;height:11px;border-radius:2px;border:1px solid #cbd5e1;background-color:{{ objeto.color_hex|default:'#9ca3af' }};"></span>
+                    <span>{{ objeto.color_display|default:objeto.color }}</span>
+                  </span>
+                  <br>
                   Lugar: {{ objeto.lugar_hallazgo }}
                 </p>
+
+                {% if objeto.etiquetas.all %}
+                  <div class="d-flex flex-wrap gap-1 mb-2">
+                    {% for etq in objeto.etiquetas.all %}
+                      <span class="badge rounded-pill text-bg-light border">{{ etq.nombre }}</span>
+                    {% endfor %}
+                  </div>
+                {% endif %}
               </div>
+
               <div class="d-flex flex-wrap gap-2 mt-auto pt-2">
                 <a href="{% url 'objetos:detalle' slug=org_slug uuid=objeto.uuid %}" class="btn btn-sm btn-primary">
                   Ver detalle
@@ -76,25 +105,34 @@
                 </a>
               </div>
             </div>
-              <span class="badge bg-secondary mb-2">{{ objeto.get_estado_display }}</span>
-              {% if objeto.es_de_valor %}
-                <span class="badge bg-warning text-dark mb-2">Objeto de valor</span>
-              {% endif %}
-              <h2 class="h5 card-title">{{ objeto.titulo }}</h2>
-              <p class="card-text small text-muted mb-2">
-                Categoría: {{ objeto.get_categoria_display }} · Color: {{ objeto.color }}<br>
-                Lugar: {{ objeto.lugar_hallazgo }}
-              </p>
-              <a href="{% url 'objetos:detalle' slug=org_slug uuid=objeto.uuid %}" class="btn btn-sm btn-primary">
-                Ver detalle
-              </a>
-            </div>
           </div>
         </div>
       {% empty %}
-        <p class="text-muted">No hay objetos registrados en esta organización.</p>
+        <div class="col-12">
+          <p class="text-muted">No hay objetos registrados en esta organización.</p>
+        </div>
       {% endfor %}
     </div>
+
+    {% if is_paginated %}
+      <nav class="mt-4" aria-label="Paginación de objetos">
+        <ul class="pagination justify-content-center">
+          {% if page_obj.has_previous %}
+            <li class="page-item">
+              <a class="page-link" href="?page={{ page_obj.previous_page_number }}{% if querystring_filtros %}&{{ querystring_filtros }}{% endif %}">Anterior</a>
+            </li>
+          {% endif %}
+          <li class="page-item disabled">
+            <span class="page-link">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+          </li>
+          {% if page_obj.has_next %}
+            <li class="page-item">
+              <a class="page-link" href="?page={{ page_obj.next_page_number }}{% if querystring_filtros %}&{{ querystring_filtros }}{% endif %}">Siguiente</a>
+            </li>
+          {% endif %}
+        </ul>
+      </nav>
+    {% endif %}
   {% endwith %}
 </div>
 {% endblock contenido %}

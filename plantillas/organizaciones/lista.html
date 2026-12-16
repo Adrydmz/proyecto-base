@@ -13,11 +13,29 @@
       <div class="col-12 col-md-6 col-lg-4">
         <div class="card h-100">
           <div class="card-body d-flex flex-column">
-            <h2 class="h5 card-title">{{ org.nombre }}</h2>
-            <p class="text-muted small mb-3">/o/{{ org.slug }}/</p>
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+              <h2 class="h5 card-title mb-0">{{ org.nombre }}</h2>
+              <span class="badge bg-light text-dark border">{{ org.get_tipo_display }}</span>
+            </div>
+            <p class="text-muted small mb-2">/o/{{ org.slug }}/</p>
+            <p class="text-muted small mb-3">
+              Suscripciones: <strong>{{ org.suscripciones_activas_count }} / {{ org.cupo_suscripciones }}</strong>
+            </p>
+
             <div class="mt-auto d-flex flex-wrap gap-2">
               <a href="{% url 'objetos:lista' slug=org.slug %}" class="btn btn-sm btn-primary">Ver objetos</a>
               <a href="{% url 'objetos:panel' slug=org.slug %}" class="btn btn-sm btn-outline-secondary">Panel</a>
+              <a href="{% url 'organizaciones:miembros' slug=org.slug %}" class="btn btn-sm btn-outline-info">
+                Miembros / Subs
+              </a>
+              {% if request.user.is_superuser or org.id in encargadas_ids %}
+                <a href="{% url 'organizaciones:editar' slug=org.slug %}" class="btn btn-sm btn-outline-secondary">
+                  Editar
+                </a>
+                <a href="{% url 'organizaciones:eliminar' slug=org.slug %}" class="btn btn-sm btn-outline-danger">
+                  Borrar
+                </a>
+              {% endif %}
             </div>
           </div>
         </div>

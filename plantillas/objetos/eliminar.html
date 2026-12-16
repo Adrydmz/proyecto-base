@@ -1,0 +1,31 @@
+{% extends "_base.html" %}
+
+{% block titulo %}Eliminar objeto · {{ organizacion.nombre }}{% endblock titulo %}
+
+{% block contenido %}
+<div class="container py-4">
+  <div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+      <div class="card border-danger">
+        <div class="card-header bg-danger text-white">Confirmar eliminación</div>
+        <div class="card-body">
+          <p class="mb-2">¿Seguro que deseas eliminar el siguiente objeto encontrado?</p>
+          <p class="fw-semibold mb-1">{{ objeto.titulo }}</p>
+          <p class="small text-muted mb-3">
+            Categoría: {{ objeto.get_categoria_display }} · Lugar: {{ objeto.lugar_hallazgo }}
+          </p>
+          <form method="post">
+            {% csrf_token %}
+            <div class="d-flex gap-2">
+              <button type="submit" class="btn btn-danger">Sí, eliminar objeto</button>
+              <a href="{% url 'objetos:detalle' slug=organizacion.slug uuid=objeto.uuid %}" class="btn btn-outline-secondary">
+                Cancelar
+              </a>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock contenido %}

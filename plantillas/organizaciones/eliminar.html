@@ -1,0 +1,23 @@
+{% extends "_base.html" %}
+
+{% block titulo %}Eliminar {{ organizacion.nombre }}{% endblock titulo %}
+
+{% block contenido %}
+<div class="container py-4">
+  <div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+      <div class="card border-danger">
+        <div class="card-header bg-danger text-white">Eliminar organización</div>
+        <div class="card-body">
+          <p>¿Seguro que deseas eliminar <strong>{{ organizacion.nombre }}</strong> y todos sus objetos, miembros y solicitudes?</p>
+          <form method="post" class="d-flex gap-2">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-danger">Sí, eliminar</button>
+            <a href="{% url 'organizaciones:lista' %}" class="btn btn-outline-secondary">Cancelar</a>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock contenido %}

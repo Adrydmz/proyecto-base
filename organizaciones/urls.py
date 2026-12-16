@@ -9,6 +9,7 @@ from .views import (
     InvitarMiembroView,
     ListaOrganizacionesView,
     SolicitarSuscripcionView,
+    EliminarOrganizacionView,
 )
 
 app_name = "organizaciones"
@@ -34,4 +35,5 @@ urlpatterns = [
         AceptarInvitacionView.as_view(),
         name="aceptar_invitacion",
     ),
+    path("<slug:slug>/eliminar/", EliminarOrganizacionView.as_view(), name="eliminar"),
 ]

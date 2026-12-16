@@ -24,6 +24,23 @@ class ListaOrganizacionesView(ListView):
     def get_queryset(self):
         return Organizacion.objects.filter(aprobada=True).order_by("nombre")
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        encargadas_ids = set()
+        if self.request.user.is_authenticated:
+            if self.request.user.is_superuser:
+                encargadas_ids = set(self.get_queryset().values_list("id", flat=True))
+            else:
+                encargadas_ids = set(
+                    Membresia.objects.filter(
+                        usuario=self.request.user,
+                        activa=True,
+                        rol=Membresia.Rol.ENCARGADO,
+                    ).values_list("organizacion_id", flat=True)
+                )
+        context["encargadas_ids"] = encargadas_ids
+        return context
+
 
 class CrearOrganizacionView(LoginRequiredMixin, CreateView):
     model = Organizacion
@@ -276,3 +293,28 @@ class AsignarSuscripcionView(LoginRequiredMixin, View):
             messages.success(request, f"Suscripción asignada a {membresia.usuario}.")
 
         return redirect("organizaciones:miembros", slug=organizacion.slug)
+
+
+class EliminarOrganizacionView(LoginRequiredMixin, View):
+    def get(self, request, slug):
+        from django.shortcuts import render
+
+        organizacion = get_object_or_404(Organizacion, slug=slug)
+        if not _es_encargado_o_admin(request.user, organizacion):
+            raise PermissionDenied(
+                "Solo el encargado o un administrador puede eliminar la organización."
+            )
+        return render(
+            request, "organizaciones/eliminar.html", {"organizacion": organizacion}
+        )
+
+    def post(self, request, slug):
+        organizacion = get_object_or_404(Organizacion, slug=slug)
+        if not _es_encargado_o_admin(request.user, organizacion):
+            raise PermissionDenied(
+                "Solo el encargado o un administrador puede eliminar la organización."
+            )
+        nombre = organizacion.nombre
+        organizacion.delete()
+        messages.success(request, f"Organización «{nombre}» eliminada.")
+        return redirect("organizaciones:lista")

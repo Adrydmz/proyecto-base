@@ -1,0 +1,115 @@
+{% extends "_base.html" %}
+
+{% block titulo %}Miembros y suscripciones · {{ organizacion.nombre }}{% endblock titulo %}
+
+{% block contenido %}
+<div class="container py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+      <h1 class="h3 mb-0">{{ organizacion.nombre }}</h1>
+      <small class="text-muted">
+        Suscripciones usadas: <strong>{{ suscripciones_activas }} / {{ organizacion.cupo_suscripciones }}</strong>
+        (Disponibles: {{ cupo_disponible }})
+      </small>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="{% url 'objetos:lista' slug=organizacion.slug %}" class="btn btn-sm btn-outline-secondary">← Objetos</a>
+      {% if es_encargado %}
+        <a href="{% url 'organizaciones:editar' slug=organizacion.slug %}" class="btn btn-sm btn-outline-primary">Editar organización</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not membresia_actual or not membresia_actual.tiene_suscripcion %}
+    <div class="card mb-4">
+      <div class="card-header">Solicitar suscripción en {{ organizacion.nombre }}</div>
+      <div class="card-body">
+        <form method="post" action="{% url 'organizaciones:solicitar_suscripcion' slug=organizacion.slug %}" class="row g-2">
+          {% csrf_token %}
+          <div class="col-12 col-md-8">
+            <input type="text" name="nota" class="form-control" placeholder="Nota opcional (ej. matrícula, área o motivo)">
+          </div>
+          <div class="col-12 col-md-4 d-grid">
+            <button type="submit" class="btn btn-primary">Solicitar suscripción</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  {% else %}
+    <div class="alert alert-success">Ya tienes una suscripción asignada en esta organización.</div>
+  {% endif %}
+
+  {% if es_encargado %}
+    <div class="card mb-4">
+      <div class="card-header">Invitar miembro</div>
+      <div class="card-body">
+        <form method="post" action="{% url 'organizaciones:invitar' slug=organizacion.slug %}" class="row g-2">
+          {% csrf_token %}
+          <div class="col-12 col-md-5">
+            <input type="email" name="correo" class="form-control" placeholder="correo@ejemplo.com" required>
+          </div>
+          <div class="col-6 col-md-4">
+            <select name="rol" class="form-select">
+              {% for valor, etiqueta in roles %}
+                <option value="{{ valor }}">{{ etiqueta }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-6 col-md-3 d-grid">
+            <button type="submit" class="btn btn-outline-primary">Enviar invitación</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-header">Miembros y estado de suscripción</div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Usuario</th>
+            <th>Rol</th>
+            <th>Suscripción</th>
+            {% if es_encargado %}<th class="text-end">Acción</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in membresias %}
+            <tr>
+              <td>{{ m.usuario }}</td>
+              <td>{{ m.get_rol_display }}</td>
+              <td>
+                {% if m.tiene_suscripcion %}
+                  <span class="badge bg-success">Asignada</span>
+                {% else %}
+                  <span class="badge bg-secondary">Sin suscripción</span>
+                {% endif %}
+              </td>
+              {% if es_encargado %}
+                <td class="text-end">
+                  <form method="post" action="{% url 'organizaciones:asignar_suscripcion' slug=organizacion.slug membresia_id=m.id %}" class="d-inline">
+                    {% csrf_token %}
+                    {% if m.tiene_suscripcion %}
+                      <input type="hidden" name="accion" value="revocar">
+                      <button type="submit" class="btn btn-sm btn-outline-danger">Revocar</button>
+                    {% else %}
+                      <input type="hidden" name="accion" value="otorgar">
+                      <button type="submit" class="btn btn-sm btn-success" {% if cupo_disponible <= 0 %}disabled{% endif %}>
+                        Asignar suscripción
+                      </button>
+                    {% endif %}
+                  </form>
+                </td>
+              {% endif %}
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="text-muted">No hay miembros registrados.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock contenido %}

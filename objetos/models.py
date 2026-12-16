@@ -7,6 +7,21 @@ from django.utils import timezone
 from organizaciones.models import Organizacion
 
 
+@property
+def color_hex(self):
+    from .forms import COLOR_HEX_MAP
+
+    return COLOR_HEX_MAP.get((self.color or "").strip().lower(), "#9ca3af")
+
+
+@property
+def color_display(self):
+    from .forms import COLOR_NOMBRE_MAP
+
+    clave = (self.color or "").strip().lower()
+    return COLOR_NOMBRE_MAP.get(clave, (self.color or "").capitalize())
+
+
 class EtiquetaObjeto(models.Model):
     nombre = models.CharField(max_length=50, unique=True)
 

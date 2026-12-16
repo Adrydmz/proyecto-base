@@ -43,6 +43,7 @@ from .services import (
     crear_reclamo,
     registrar_entrega,
 )
+from .forms import COLOR_HEX_MAP, COLOR_NOMBRE_MAP
 
 
 class ListaObjetosOrganizacionView(OrganizacionRequeridaMixin, ListView):
@@ -101,7 +102,13 @@ class ListaObjetosOrganizacionView(OrganizacionRequeridaMixin, ListView):
         context["querystring_filtros"] = params.urlencode()
         context["categorias"] = ObjetoEncontrado.Categoria.choices
         context["estados"] = ObjetoEncontrado.Estado.choices
-        context["etiquetas"] = EtiquetaObjeto.objects.all()
+        context["etiquetas"] = (
+            EtiquetaObjeto.objects.filter(objetos__organizacion=self.organizacion)
+            .distinct()
+            .order_by("nombre")
+        )
+        context["color_hex_map"] = COLOR_HEX_MAP
+        context["color_nombre_map"] = COLOR_NOMBRE_MAP
         context["filtros_actuales"] = {
             "q": self.request.GET.get("q", ""),
             "categoria": self.request.GET.get("categoria", ""),
