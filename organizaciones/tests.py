@@ -185,6 +185,38 @@ class OrganizacionesFlujoTests(TestCase):
         self.assertNotContains(respuesta, "Abrir Checkout del plan mensual")
         recuperar_precio.assert_not_called()
 
+    @override_settings(STRIPE_SECRET_KEY="sk_test_demo")
+    @patch("stripe.Subscription.retrieve")
+    @patch("stripe.checkout.Session.retrieve")
+    def test_regreso_de_checkout_pagado_activa_el_plan_sin_esperar_el_webhook(self, recuperar_sesion, recuperar_plan):
+        org = Organizacion.objects.create(
+            nombre="Campus", slug="campus-pago", creada_por=self.miembro,
+            aprobada=True, requiere_plan=True, stripe_plan_checkout_id="cs_test_plan",
+        )
+        datos = {
+            "id": "cs_test_plan", "mode": "subscription", "status": "complete",
+            "payment_status": "paid", "livemode": False, "amount_total": 20000, "subscription": "sub_test_plan",
+        }
+        fin = timezone.now() + timedelta(days=30)
+        recuperar_plan.return_value = {
+            "status": "active", "items": {"data": [{"current_period_end": int(fin.timestamp())}]},
+        }
+        self.client.force_login(self.miembro)
+        url = reverse("organizaciones:miembros", args=[org.slug]) + "?pago=verificando"
+        recuperar_sesion.return_value = {**datos, "payment_status": "unpaid"}
+        self.assertEqual(self.client.get(url).status_code, 200)
+        recuperar_plan.assert_not_called()
+        self.assertFalse(org.membresias.exists())
+
+        recuperar_sesion.return_value = datos
+        self.assertContains(self.client.get(url), "Pago de prueba confirmado")
+        org.refresh_from_db()
+        self.assertTrue(org.operativa)
+        self.assertEqual(org.membresias.get(usuario=self.miembro).rol, Membresia.Rol.ENCARGADO)
+        recuperar_sesion.reset_mock()
+        self.assertEqual(self.client.get(url).status_code, 200)
+        recuperar_sesion.assert_not_called()
+
     @override_settings(STRIPE_SECRET_KEY="sk_test_demo", STRIPE_PRECIO_MENSUAL_ID="price_demo")
     @patch("stripe.Price.retrieve")
     def test_plan_reporta_precio_ajeno_al_entorno_con_referencia(self, recuperar_precio):

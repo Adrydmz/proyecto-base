@@ -35,6 +35,8 @@ from .models import (
     SolicitudEnvioPago,
 )
 from .pagos import (
+    confirmar_pago_entrega,
+    consultar_checkout_pagado,
     construir_y_validar_evento_webhook,
     crear_sesion_checkout_envio,
     mensaje_error_checkout,
@@ -160,7 +162,31 @@ class DetalleObjetoOrganizacionView(OrganizacionRequeridaMixin, DetailView):
         objeto.sync_vencimiento_donacion(
             usuario=self.request.user if self.request.user.is_authenticated else None
         )
+        if self.request.GET.get("pago") == "verificando":
+            for reclamo in objeto.reclamos_visibles:
+                if reclamo.solicitante_id != self.request.user.pk:
+                    continue
+                pago = getattr(reclamo, "solicitud_envio_pago", None)
+                if (
+                    pago and pago.estado == SolicitudEnvioPago.EstadoPago.PENDIENTE
+                    and pago.stripe_session_id
+                ):
+                    self._verificar_pago(pago)
+                    break
         return objeto
+
+    def _verificar_pago(self, pago):
+        sesion_id = pago.stripe_session_id
+        try:
+            datos = consultar_checkout_pagado(sesion_id)
+            if datos and confirmar_pago_entrega(datos):
+                pago.refresh_from_db()
+                transaction.on_commit(lambda: enviar_comprobante_confirmado(sesion_id), robust=True)
+                messages.success(self.request, "Pago de prueba confirmado. Tu comprobante ya está disponible.")
+        except ValidationError as exc:
+            messages.error(self.request, exc.messages[0])
+        except stripe.StripeError as exc:
+            messages.error(self.request, mensaje_error_checkout(exc, operacion="confirmar el pago"))
 
 
 class FotoObjetoView(OrganizacionRequeridaMixin, View):

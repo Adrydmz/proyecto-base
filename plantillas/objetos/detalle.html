@@ -89,7 +89,7 @@
           {% with pago=reclamo.solicitud_envio_pago %}
             {% if pago.estado == "pagado" and pago.stripe_payment_intent_id %}
               <div class="p-3 border rounded mb-3">
-                <h3 class="h6">Pago confirmado · {{ pago.get_modalidad_display }}</h3>
+                <h3 class="h6">Pago de prueba confirmado · {{ pago.get_modalidad_display }}</h3>
                 <p class="mb-1">${{ pago.monto_mxn }} MXN</p>
                 <p class="mb-2">{% if pago.modalidad == "recoleccion" %}Recoger en{% else %}Enviar a{% endif %} {{ pago.direccion_envio }}</p>
                 {% if reclamo.solicitante_id == user.id and pago.stripe_payment_intent_id %}
@@ -108,6 +108,9 @@
             {% elif objeto.estado == "reclamo_aprobado" and reclamo.solicitante_id == user.id %}
               {% if pago.estado == "pendiente" or request.GET.pago == "verificando" %}
                 <p class="text-muted">Esperando la confirmación de Stripe.</p>
+                {% if pago.estado == "pendiente" and pago.stripe_session_id %}
+                  <a class="btn btn-sm btn-outline-secondary mb-3" href="?pago=verificando">Verificar pago de prueba</a>
+                {% endif %}
               {% endif %}
               <div class="row g-2">
                 {% if organizacion.punto_recoleccion %}

@@ -68,30 +68,7 @@ def actualizar_plan_stripe(tipo, datos):
         )
         return
     if tipo == "checkout.session.completed" and datos.get("mode") == "subscription":
-        if datos.get("payment_status") != "paid" or not datos.get("amount_total"):
-            return
-        org = Organizacion.objects.select_for_update().filter(
-            stripe_plan_checkout_id=datos["id"], aprobada=True
-        ).first()
-        plan_id = datos.get("subscription")
-        if org and plan_id:
-            configurar_stripe_pruebas()
-            plan = stripe.Subscription.retrieve(plan_id)
-            if not isinstance(plan, dict):
-                plan = plan.to_dict()
-            items = plan.get("items", {}).get("data", [])
-            fin = items[0].get("current_period_end") if items else None
-            fin = fin or plan.get("current_period_end")
-            if not fin:
-                raise ValueError("Stripe no informó el fin del período pagado.")
-            org.stripe_plan_id = plan_id
-            org.stripe_plan_estado = plan["status"]
-            _ampliar_vigencia(org, fin)
-            org.save(update_fields=["stripe_plan_id", "stripe_plan_estado", "plan_pagado_hasta"])
-            Membresia.objects.update_or_create(
-                organizacion=org, usuario_id=org.creada_por_id,
-                defaults={"activa": True, "rol": Membresia.Rol.ENCARGADO},
-            )
+        confirmar_pago_plan(datos)
     elif tipo == "invoice.paid" and datos.get("amount_paid", 0) > 0:
         parent = datos.get("parent") or {}
         plan_id = datos.get("subscription") or (parent.get("subscription_details") or {}).get("subscription")
@@ -111,6 +88,42 @@ def actualizar_plan_stripe(tipo, datos):
             plan = stripe.Subscription.retrieve(plan_id)
             org.stripe_plan_estado = plan["status"]
             org.save(update_fields=["stripe_plan_estado"])
+
+
+@transaction.atomic
+def confirmar_pago_plan(datos):
+    sesion_id = datos.get("id")
+    plan_id = datos.get("subscription")
+    if (
+        not sesion_id or not plan_id or datos.get("livemode") or datos.get("mode") != "subscription"
+        or datos.get("payment_status") != "paid" or not datos.get("amount_total")
+    ):
+        return False
+    org = Organizacion.objects.select_for_update().filter(
+        stripe_plan_checkout_id=sesion_id, aprobada=True
+    ).first()
+    if not org:
+        return False
+    if org.stripe_plan_id == plan_id and org.plan_pagado_hasta:
+        return True
+    configurar_stripe_pruebas()
+    plan = stripe.Subscription.retrieve(plan_id)
+    if not isinstance(plan, dict):
+        plan = plan.to_dict()
+    items = plan.get("items", {}).get("data", [])
+    fin = items[0].get("current_period_end") if items else None
+    fin = fin or plan.get("current_period_end")
+    if not fin:
+        raise ValidationError("Stripe aún no informó el fin del período pagado.")
+    org.stripe_plan_id = plan_id
+    org.stripe_plan_estado = plan["status"]
+    _ampliar_vigencia(org, fin)
+    org.save(update_fields=["stripe_plan_id", "stripe_plan_estado", "plan_pagado_hasta"])
+    Membresia.objects.update_or_create(
+        organizacion=org, usuario_id=org.creada_por_id,
+        defaults={"activa": True, "rol": Membresia.Rol.ENCARGADO},
+    )
+    return True
 
 
 def _ampliar_vigencia(org, fin):

@@ -64,7 +64,7 @@
       {% if not organizacion.aprobada %}
         <p class="mb-0">Tu solicitud está en revisión. Cuando se apruebe, podrás aceptar el cobro desde aquí.</p>
       {% elif organizacion.requiere_plan and organizacion.operativa %}
-        <p class="mb-0">Plan activo hasta el <strong>{{ organizacion.plan_pagado_hasta|date:"j F Y, H:i" }}</strong>.</p>
+        <p class="mb-0">Pago de prueba confirmado. Plan activo hasta el <strong>{{ organizacion.plan_pagado_hasta|date:"j F Y, H:i" }}</strong>.</p>
       {% elif organizacion.plan_contratado %}
         <p class="mb-0">La suscripción en Stripe está registrada. Si no hay un período pagado vigente, el acceso se activa cuando se confirma la factura correspondiente.</p>
       {% elif not precio_mensual_configurado %}
@@ -83,6 +83,9 @@
         <form method="post" action="{% url 'organizaciones:pagar_plan' slug=organizacion.slug %}">
           {% csrf_token %}
           <button type="submit" class="btn btn-primary">Abrir Checkout del plan mensual</button>
+          {% if organizacion.stripe_plan_checkout_id and not organizacion.stripe_plan_id %}
+            <a class="btn btn-outline-secondary" href="?pago=verificando">Verificar pago de prueba</a>
+          {% endif %}
         </form>
         {% include "objetos/tarjeta_prueba.html" %}
       {% endif %}

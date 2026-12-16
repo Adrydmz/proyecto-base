@@ -167,6 +167,38 @@ class StripePagosYWebhookTests(TestCase):
             [["card"], ["card"]],
         )
 
+    @override_settings(STRIPE_SECRET_KEY="sk_test_mock")
+    @patch("stripe.checkout.Session.retrieve")
+    def test_regreso_de_checkout_confirma_solo_el_pago_de_prueba_del_reclamante(self, recuperar):
+        Membresia.objects.create(organizacion=self.org, usuario=self.solicitante)
+        self.solicitud.stripe_session_id = "cs_test_entrega"
+        self.solicitud.save(update_fields=["stripe_session_id"])
+        url = reverse("objetos:detalle", args=[self.org.slug, self.objeto.uuid]) + "?pago=verificando"
+        datos = {
+            "id": "cs_test_entrega", "mode": "payment", "status": "complete",
+            "payment_status": "paid", "livemode": False, "currency": "mxn",
+            "amount_total": 18000, "payment_intent": "pi_test_entrega",
+        }
+
+        self.client.force_login(self.personal)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        recuperar.assert_not_called()
+
+        self.client.force_login(self.solicitante)
+        for diferencia in ({"livemode": True}, {"payment_status": "unpaid"}, {"amount_total": 1}):
+            recuperar.return_value = {**datos, **diferencia}
+            self.assertEqual(self.client.get(url).status_code, 200)
+            self.solicitud.refresh_from_db()
+            self.assertEqual(self.solicitud.estado, SolicitudEnvioPago.EstadoPago.PENDIENTE)
+
+        recuperar.return_value = datos
+        self.assertContains(self.client.get(url), "Descargar comprobante PDF")
+        self.solicitud.refresh_from_db()
+        self.assertEqual(self.solicitud.stripe_payment_intent_id, "pi_test_entrega")
+        recuperar.reset_mock()
+        self.assertEqual(self.client.get(url).status_code, 200)
+        recuperar.assert_not_called()
+
     def test_webhook_oxxo_pendiente_y_confirmacion_repetida(self):
         from .pagos import procesar_evento_stripe
 

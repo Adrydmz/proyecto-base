@@ -17,7 +17,7 @@ from django.utils.text import slugify
 from django.utils import timezone
 from django.views.generic import CreateView, ListView, UpdateView, View
 
-from objetos.pagos import mensaje_error_checkout
+from objetos.pagos import consultar_checkout_pagado, mensaje_error_checkout
 from .aprobaciones import PERMISO_APROBAR_ORGANIZACION, aprobar_solicitudes
 from .forms import EditarOrganizacionForm
 from .models import (
@@ -26,7 +26,7 @@ from .models import (
     Organizacion,
     SolicitudSuscripcion,
 )
-from .pagos import crear_checkout_mensual, precio_mensual_configurado
+from .pagos import confirmar_pago_plan, crear_checkout_mensual, precio_mensual_configurado
 
 
 class ListaOrganizacionesView(ListView):
@@ -271,8 +271,14 @@ class IconoOrganizacionView(View):
 class GestionarMiembrosView(LoginRequiredMixin, View):
     def get(self, request, slug):
         org = get_object_or_404(Organizacion.objects.select_related("creada_por"), slug=slug)
-        membresia = _membresia_activa(request.user, org)
         propietario = org.creada_por_id == request.user.pk
+        puede_pagar = propietario or request.user.is_superuser
+        if (
+            request.GET.get("pago") == "verificando" and puede_pagar and org.aprobada
+            and org.stripe_plan_checkout_id and not org.stripe_plan_id
+        ):
+            self._verificar_pago(request, org)
+        membresia = _membresia_activa(request.user, org)
         puede_aprobar = request.user.has_perm(PERMISO_APROBAR_ORGANIZACION)
         puede_revisar = puede_aprobar and not org.aprobada
         gestor = org.operativa and (
@@ -285,7 +291,7 @@ class GestionarMiembrosView(LoginRequiredMixin, View):
             "organizacion": org,
             "membresia_actual": membresia,
             "es_encargado": gestor,
-            "puede_pagar_plan": propietario or request.user.is_superuser,
+            "puede_pagar_plan": puede_pagar,
             "puede_ver_solicitante": propietario or puede_aprobar,
             "puede_aprobar": puede_revisar,
             "precio_mensual_configurado": bool(precio_mensual_configurado()),
@@ -294,6 +300,19 @@ class GestionarMiembrosView(LoginRequiredMixin, View):
             "membresias": org.membresias.filter(activa=True).select_related("usuario") if gestor else (),
             "roles": Membresia.Rol.choices,
         })
+
+    def _verificar_pago(self, request, org):
+        try:
+            datos = consultar_checkout_pagado(org.stripe_plan_checkout_id)
+            if datos and confirmar_pago_plan(datos):
+                org.refresh_from_db()
+                messages.success(request, "Pago de prueba confirmado. Tu organización ya está activa.")
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
+        except stripe.StripeError as exc:
+            messages.error(request, mensaje_error_checkout(
+                exc, flujo="plan mensual", operacion="confirmar el pago",
+            ))
 
 
 class SolicitarSuscripcionView(LoginRequiredMixin, View):

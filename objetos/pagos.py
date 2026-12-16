@@ -20,7 +20,21 @@ def configurar_stripe_pruebas():
     stripe.api_key = secret_key
 
 
-def mensaje_error_checkout(exc, *, flujo="entrega", recurso_faltante="la sesión anterior"):
+def consultar_checkout_pagado(sesion_id):
+    configurar_stripe_pruebas()
+    sesion = stripe.checkout.Session.retrieve(sesion_id)
+    datos = sesion if isinstance(sesion, dict) else sesion.to_dict()
+    if (
+        datos.get("id") == sesion_id
+        and datos.get("livemode") is False
+        and datos.get("status") == "complete"
+        and datos.get("payment_status") == "paid"
+    ):
+        return datos
+    return None
+
+
+def mensaje_error_checkout(exc, *, flujo="entrega", recurso_faltante="la sesión anterior", operacion="abrir Checkout"):
     parametro = getattr(exc, "param", None) or getattr(exc, "invalid_param", None)
     logger.warning(
         "Checkout de %s rechazado por Stripe: tipo=%s estado=%s codigo=%s parametro=%s solicitud=%s",
@@ -37,8 +51,8 @@ def mensaje_error_checkout(exc, *, flujo="entrega", recurso_faltante="la sesión
             detalle += f" Referencia: {exc.request_id}."
         return detalle
     return (
-        f"Stripe no abrió Checkout. Referencia del intento: {exc.request_id}."
-        if exc.request_id else "Stripe no abrió Checkout. Intenta de nuevo o solicita ayuda al administrador."
+        f"Stripe no pudo {operacion}. Referencia del intento: {exc.request_id}."
+        if exc.request_id else f"Stripe no pudo {operacion}. Intenta de nuevo o solicita ayuda al administrador."
     )
 
 
@@ -150,6 +164,30 @@ def construir_y_validar_evento_webhook(payload_bytes: bytes, sig_header: str):
 
 
 @transaction.atomic
+def confirmar_pago_entrega(datos):
+    sesion_id = datos.get("id")
+    referencia = datos.get("payment_intent")
+    if isinstance(referencia, dict):
+        referencia = referencia.get("id")
+    if (
+        not sesion_id or not isinstance(referencia, str) or not referencia
+        or datos.get("mode") == "subscription" or datos.get("livemode")
+        or datos.get("payment_status") != "paid" or datos.get("currency") != "mxn"
+    ):
+        return False
+    pago = SolicitudEnvioPago.objects.select_for_update().filter(stripe_session_id=sesion_id).first()
+    if not pago or datos.get("amount_total") != int(pago.monto_mxn * 100):
+        return False
+    if pago.estado == SolicitudEnvioPago.EstadoPago.PAGADO:
+        return pago.stripe_payment_intent_id == referencia
+    pago.estado = SolicitudEnvioPago.EstadoPago.PAGADO
+    pago.stripe_payment_intent_id = referencia
+    pago.pagado_en = timezone.now()
+    pago.save(update_fields=["estado", "stripe_payment_intent_id", "pagado_en"])
+    return True
+
+
+@transaction.atomic
 def procesar_evento_stripe(evento: dict) -> bool:
     """Devuelve True si el evento se procesó ahora; False si ya existía (idempotente)."""
     event_id = evento.get("id") or ""
@@ -172,31 +210,11 @@ def procesar_evento_stripe(evento: dict) -> bool:
     session_id = data_obj.get("id") or ""
     if not session_id:
         return True
-    raw_pi = data_obj.get("payment_intent")
-    payment_intent = raw_pi.get("id") if raw_pi and not isinstance(raw_pi, str) else (raw_pi or "")
-
-    if data_obj.get("payment_status") == "paid" and tipo in {
+    if tipo in {
         "checkout.session.completed",
         "checkout.session.async_payment_succeeded",
     }:
-        solicitud = (
-            SolicitudEnvioPago.objects.select_for_update()
-            .filter(stripe_session_id=session_id)
-            .first()
-        )
-        if (
-            solicitud and solicitud.estado != SolicitudEnvioPago.EstadoPago.PAGADO
-            and payment_intent and data_obj.get("currency") == "mxn"
-            and data_obj.get("amount_total") == int(solicitud.monto_mxn * 100)
-        ):
-            solicitud.estado = SolicitudEnvioPago.EstadoPago.PAGADO
-            solicitud.stripe_payment_intent_id = (
-                payment_intent or solicitud.stripe_payment_intent_id
-            )
-            solicitud.pagado_en = timezone.now()
-            solicitud.save(
-                update_fields=["estado", "stripe_payment_intent_id", "pagado_en"]
-            )
+        confirmar_pago_entrega(data_obj)
     elif tipo == "checkout.session.async_payment_failed":
         solicitud = (
             SolicitudEnvioPago.objects.select_for_update()
