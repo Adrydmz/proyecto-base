@@ -35,6 +35,14 @@ class Organizacion(models.Model):
     def __str__(self):
         return self.nombre
 
+    cupo_suscripciones = models.PositiveIntegerField(default=20)
+
+    def suscripciones_activas_count(self):
+        return self.membresias.filter(activa=True, tiene_suscripcion=True).count()
+
+    def cupo_disponible(self):
+        return max(0, self.cupo_suscripciones - self.suscripciones_activas_count())
+
 
 class Membresia(models.Model):
     class Rol(models.TextChoices):
@@ -55,6 +63,8 @@ class Membresia(models.Model):
     rol = models.CharField(max_length=20, choices=Rol.choices, default=Rol.USUARIO)
     activa = models.BooleanField(default=True)
     creada_en = models.DateTimeField(auto_now_add=True)
+    tiene_suscripcion = models.BooleanField(default=False)
+    suscripcion_asignada_en = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -96,3 +106,39 @@ class InvitacionOrganizacion(models.Model):
         self.usada = True
         self.usada_en = timezone.now()
         self.save(update_fields=["usada", "usada_en"])
+
+
+class SolicitudSuscripcion(models.Model):
+    class Estado(models.TextChoices):
+        PENDIENTE = "pendiente", "Pendiente"
+        APROBADA = "aprobada", "Aprobada"
+        RECHAZADA = "rechazada", "Rechazada"
+
+    organizacion = models.ForeignKey(
+        Organizacion,
+        on_delete=models.CASCADE,
+        related_name="solicitudes_suscripcion",
+    )
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="solicitudes_suscripcion",
+    )
+    estado = models.CharField(
+        max_length=15,
+        choices=Estado.choices,
+        default=Estado.PENDIENTE,
+    )
+    nota = models.CharField(max_length=200, blank=True)
+    creada_en = models.DateTimeField(auto_now_add=True)
+    resuelta_en = models.DateTimeField(null=True, blank=True)
+    resuelta_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="solicitudes_suscripcion_resueltas",
+    )
+
+    class Meta:
+        ordering = ["-creada_en"]

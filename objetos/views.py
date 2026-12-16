@@ -8,16 +8,41 @@ from django.db.models import Count, F, Q
 from django.db.models.functions import TruncMonth
 from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
-from django.views.generic import DetailView, ListView, TemplateView, View
-from .cache_utils import obtener_resumen_organizacion
+from django.views.generic import (
+    CreateView,
+    DeleteView,
+    DetailView,
+    ListView,
+    TemplateView,
+    UpdateView,
+    View,
+)
 
 from organizaciones.models import Membresia
+from .cache_utils import obtener_resumen_organizacion
+from .forms import ObjetoEncontradoForm
 from .mixins import OrganizacionRequeridaMixin
-from .models import EtiquetaObjeto, ObjetoEncontrado, Reclamo
-from .pagos import construir_y_validar_evento_webhook, procesar_evento_stripe
-from .services import aprobar_reclamo, crear_reclamo, registrar_entrega
+from .models import (
+    EtiquetaObjeto,
+    ObjetoEncontrado,
+    Reclamo,
+    SolicitudEnvioPago,
+)
+from .pagos import (
+    construir_y_validar_evento_webhook,
+    crear_sesion_checkout_envio,
+    procesar_evento_stripe,
+)
+from .services import (
+    aprobar_reclamo,
+    calcular_tarifa_envio,
+    crear_reclamo,
+    registrar_entrega,
+)
 
 
 class ListaObjetosOrganizacionView(OrganizacionRequeridaMixin, ListView):
@@ -278,3 +303,130 @@ class PanelOrganizacionView(OrganizacionRequeridaMixin, TemplateView):
         context["por_categoria"] = resumen["por_categoria"]
         context["por_mes"] = resumen["por_mes"]
         return context
+
+
+class CrearObjetoOrganizacionView(OrganizacionRequeridaMixin, CreateView):
+    model = ObjetoEncontrado
+    form_class = ObjetoEncontradoForm
+    template_name = "objetos/crear.html"
+    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+
+    def form_valid(self, form):
+        objeto = form.save(commit=False)
+        objeto.organizacion = self.organizacion
+        objeto.registrado_por = self.request.user
+        objeto.save()
+        form.save_m2m()
+        messages.success(self.request, "Objeto registrado correctamente.")
+        return redirect(
+            "objetos:detalle",
+            slug=self.organizacion.slug,
+            uuid=objeto.uuid,
+        )
+
+
+class PagarEnvioView(LoginRequiredMixin, OrganizacionRequeridaMixin, View):
+    def post(self, request, slug, uuid, reclamo_uuid):
+        objeto = get_object_or_404(
+            ObjetoEncontrado, organizacion=self.organizacion, uuid=uuid
+        )
+        reclamo = get_object_or_404(Reclamo, objeto=objeto, uuid=reclamo_uuid)
+        direccion = request.POST.get("direccion_envio", "").strip()
+        success_url = request.build_absolute_uri(
+            reverse(
+                "objetos:detalle",
+                kwargs={"slug": self.organizacion.slug, "uuid": objeto.uuid},
+            )
+        )
+        cancel_url = success_url
+        try:
+            sesion = crear_sesion_checkout_envio(
+                reclamo=reclamo,
+                direccion_envio=direccion,
+                success_url=success_url,
+                cancel_url=cancel_url,
+            )
+            url_checkout = (
+                sesion.get("url")
+                if isinstance(sesion, dict)
+                else getattr(sesion, "url", None)
+            )
+            if url_checkout:
+                return redirect(url_checkout)
+            messages.info(request, "Sesión de pago creada en Stripe.")
+        except Exception as exc:
+            messages.error(request, str(exc))
+        return redirect(
+            "objetos:detalle", slug=self.organizacion.slug, uuid=objeto.uuid
+        )
+
+
+class SimularPagoEnvioView(LoginRequiredMixin, OrganizacionRequeridaMixin, View):
+    def post(self, request, slug, uuid, reclamo_uuid):
+        objeto = get_object_or_404(
+            ObjetoEncontrado, organizacion=self.organizacion, uuid=uuid
+        )
+        reclamo = get_object_or_404(Reclamo, objeto=objeto, uuid=reclamo_uuid)
+        direccion = request.POST.get("direccion_envio", "").strip()
+        if not direccion:
+            messages.error(
+                request, "Ingresa una dirección de envío para simular el pago."
+            )
+            return redirect(
+                "objetos:detalle", slug=self.organizacion.slug, uuid=objeto.uuid
+            )
+
+        monto = calcular_tarifa_envio(objeto)
+        solicitud, _ = SolicitudEnvioPago.objects.update_or_create(
+            reclamo=reclamo,
+            defaults={
+                "direccion_envio": direccion,
+                "monto_mxn": monto,
+                "estado": SolicitudEnvioPago.EstadoPago.PAGADO,
+                "pagado_en": timezone.now(),
+            },
+        )
+        messages.success(
+            request,
+            f"Pago simulado aprobado (${solicitud.monto_mxn} MXN). Ya puedes registrar la entrega con envío pagado.",
+        )
+        return redirect(
+            "objetos:detalle", slug=self.organizacion.slug, uuid=objeto.uuid
+        )
+
+
+class EditarObjetoOrganizacionView(OrganizacionRequeridaMixin, UpdateView):
+    model = ObjetoEncontrado
+    form_class = ObjetoEncontradoForm
+    template_name = "objetos/editar.html"
+    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+    slug_url_kwarg = "uuid"
+    slug_field = "uuid"
+
+    def get_queryset(self):
+        return ObjetoEncontrado.objects.filter(organizacion=self.organizacion)
+
+    def form_valid(self, form):
+        objeto = form.save()
+        messages.success(self.request, "Objeto actualizado correctamente.")
+        return redirect(
+            "objetos:detalle",
+            slug=self.organizacion.slug,
+            uuid=objeto.uuid,
+        )
+
+
+class EliminarObjetoOrganizacionView(OrganizacionRequeridaMixin, DeleteView):
+    model = ObjetoEncontrado
+    template_name = "objetos/eliminar.html"
+    context_object_name = "objeto"
+    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+    slug_url_kwarg = "uuid"
+    slug_field = "uuid"
+
+    def get_queryset(self):
+        return ObjetoEncontrado.objects.filter(organizacion=self.organizacion)
+
+    def get_success_url(self):
+        messages.success(self.request, "Objeto eliminado correctamente.")
+        return reverse("objetos:lista", kwargs={"slug": self.organizacion.slug})

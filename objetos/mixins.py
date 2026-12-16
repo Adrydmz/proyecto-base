@@ -27,18 +27,18 @@ class OrganizacionRequeridaMixin:
             ).first()
 
         if self.roles_permitidos is not None:
-            if not request.user.is_authenticated or self.membresia is None:
-                raise PermissionDenied("No tienes permiso en esta organización.")
-            if (
-                not request.user.is_superuser
-                and self.membresia.rol not in self.roles_permitidos
-            ):
-                raise PermissionDenied("Tu rol no permite realizar esta acción.")
+            if not request.user.is_authenticated:
+                raise PermissionDenied("Debes iniciar sesión.")
+            if not request.user.is_superuser:
+                if self.membresia is None:
+                    raise PermissionDenied("No tienes permiso en esta organización.")
+                if self.membresia.rol not in self.roles_permitidos:
+                    raise PermissionDenied("Tu rol no permite realizar esta acción.")
 
         return super().dispatch(request, *args, **kwargs)
 
-
-def get_context_data(self, **kwargs):
-    context = super().get_context_data(**kwargs)
-    context.setdefault("organizacion", getattr(self, "organizacion", None))
-    return context
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.setdefault("organizacion", getattr(self, "organizacion", None))
+        context.setdefault("membresia", getattr(self, "membresia", None))
+        return context

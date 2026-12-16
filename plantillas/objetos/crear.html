@@ -1,0 +1,33 @@
+{% extends "_base.html" %}
+{% load crispy_forms_tags %}
+
+{% block titulo %}Registrar objeto · {{ organizacion.nombre|default:view.kwargs.slug }}{% endblock titulo %}
+
+{% block contenido %}
+<div class="container py-4">
+  {% with org_slug=organizacion.slug|default:view.kwargs.slug %}
+    <div class="row justify-content-center">
+      <div class="col-md-8 col-lg-7">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+          <div>
+            <h1 class="h3 mb-0">Registrar objeto encontrado</h1>
+            <small class="text-muted">{{ organizacion.nombre|default:org_slug }}</small>
+          </div>
+          <a href="{% url 'objetos:lista' slug=org_slug %}" class="btn btn-outline-secondary btn-sm">
+            ← Volver
+          </a>
+        </div>
+
+        <form method="post" enctype="multipart/form-data">
+          {% csrf_token %}
+          {{ form|crispy }}
+          <div class="d-flex gap-2 mt-3">
+            <button type="submit" class="btn btn-primary">Guardar objeto</button>
+            <a href="{% url 'objetos:lista' slug=org_slug %}" class="btn btn-outline-secondary">Cancelar</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  {% endwith %}
+</div>
+{% endblock contenido %}

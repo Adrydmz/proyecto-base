@@ -2,9 +2,13 @@ from django.urls import path
 
 from .views import (
     AceptarInvitacionView,
+    AsignarSuscripcionView,
     CrearOrganizacionView,
+    EditarOrganizacionView,
+    GestionarMiembrosView,
     InvitarMiembroView,
     ListaOrganizacionesView,
+    SolicitarSuscripcionView,
 )
 
 app_name = "organizaciones"
@@ -12,6 +16,19 @@ app_name = "organizaciones"
 urlpatterns = [
     path("", ListaOrganizacionesView.as_view(), name="lista"),
     path("nueva/", CrearOrganizacionView.as_view(), name="crear"),
+    path("<slug:slug>/editar/", EditarOrganizacionView.as_view(), name="editar"),
+    path("<slug:slug>/miembros/", GestionarMiembrosView.as_view(), name="miembros"),
+    path("<slug:slug>/invitar/", InvitarMiembroView.as_view(), name="invitar"),
+    path(
+        "<slug:slug>/suscripcion/solicitar/",
+        SolicitarSuscripcionView.as_view(),
+        name="solicitar_suscripcion",
+    ),
+    path(
+        "<slug:slug>/suscripciones/<int:membresia_id>/asignar/",
+        AsignarSuscripcionView.as_view(),
+        name="asignar_suscripcion",
+    ),
     path(
         "invitaciones/<uuid:token>/aceptar/",
         AceptarInvitacionView.as_view(),
