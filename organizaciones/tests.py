@@ -139,6 +139,28 @@ class OrganizacionesFlujoTests(TestCase):
         self.assertEqual(self.client.get(reverse("objetos:panel", args=[self.org.slug])).status_code, 200)
         self.assertEqual(self.client.get(reverse("objetos:panel", args=[otra.slug])).status_code, 403)
 
+    def test_objetos_abre_directo_si_solo_hay_una_organizacion_disponible(self):
+        ruta = reverse("organizaciones:catalogos")
+        self.client.force_login(self.miembro)
+        self.assertContains(self.client.get(ruta), "Los catálogos aparecerán")
+
+        Membresia.objects.create(organizacion=self.org, usuario=self.miembro)
+        otra = Organizacion.objects.create(
+            nombre="Segundo campus", slug="segundo-campus", creada_por=self.admin
+        )
+        Membresia.objects.create(organizacion=otra, usuario=self.miembro)
+        self.assertRedirects(
+            self.client.get(ruta),
+            reverse("objetos:lista", args=[self.org.slug]),
+            fetch_redirect_response=False,
+        )
+
+        otra.aprobada = True
+        otra.save(update_fields=["aprobada"])
+        respuesta = self.client.get(ruta)
+        self.assertContains(respuesta, self.org.nombre)
+        self.assertContains(respuesta, otra.nombre)
+
     def test_acceso_restringido_a_rutas_de_organizaciones_para_usuario_no_autenticado(
         self,
     ):

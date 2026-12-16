@@ -61,6 +61,12 @@ class ListaOrganizacionesView(ListView):
 class CatalogosView(LoginRequiredMixin, ListaOrganizacionesView):
     solo_objetos = True
 
+    def get(self, request, *args, **kwargs):
+        self.object_list = list(self.get_queryset())
+        if len(self.object_list) == 1:
+            return redirect("objetos:lista", slug=self.object_list[0].slug)
+        return self.render_to_response(self.get_context_data())
+
 
 class CrearOrganizacionView(LoginRequiredMixin, CreateView):
     model = Organizacion

@@ -37,6 +37,7 @@ from .models import (
 from .pagos import (
     construir_y_validar_evento_webhook,
     crear_sesion_checkout_envio,
+    mensaje_error_checkout,
     procesar_evento_stripe,
 )
 from .services import (
@@ -336,8 +337,8 @@ class PagarEnvioView(OrganizacionRequeridaMixin, View):
             return redirect(sesion["url"])
         except ValidationError as exc:
             messages.error(request, exc.messages[0])
-        except stripe.StripeError:
-            messages.error(request, "Stripe no pudo abrir el pago. Revisa la configuración de prueba o intenta de nuevo.")
+        except stripe.StripeError as exc:
+            messages.error(request, mensaje_error_checkout(exc))
         return redirect(url)
 
 

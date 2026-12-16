@@ -1,43 +1,35 @@
-from datetime import timedelta
+import hashlib
+import hmac
+import json
+from datetime import date, timedelta
+from decimal import Decimal
+from time import time
+from unittest.mock import patch
+
+import stripe
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.test import TestCase
-from django.utils import timezone
-from datetime import date
-from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import TestCase, override_settings
-from django.utils import timezone
-from decimal import Decimal
-from unittest.mock import patch
-from django.contrib.auth import get_user_model
-from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-
-from organizaciones.models import Organizacion
-from .cache_utils import invalidar_resumen_organizacion, obtener_resumen_organizacion
-from .models import ObjetoEncontrado
-
-
 from organizaciones.models import Membresia, Organizacion
-from .models import HistorialEstadoObjeto, ObjetoEncontrado, Reclamo
+from .cache_utils import invalidar_resumen_organizacion, obtener_resumen_organizacion
+from .models import (
+    EventoWebhookStripe,
+    HistorialEstadoObjeto,
+    ObjetoEncontrado,
+    Reclamo,
+    SolicitudEnvioPago,
+)
 from .services import (
     aprobar_reclamo,
     cambiar_estado_objeto,
     crear_reclamo,
     registrar_entrega,
-)
-
-from organizaciones.models import Membresia, Organizacion
-from .models import (
-    EventoWebhookStripe,
-    ObjetoEncontrado,
-    Reclamo,
-    SolicitudEnvioPago,
 )
 
 Usuario = get_user_model()
@@ -135,11 +127,45 @@ class StripePagosYWebhookTests(TestCase):
         checkout = "https://checkout.stripe.com/c/pay/cs_test_envio"
         crear_sesion.return_value = {"id": "cs_test_envio", "url": checkout}
         ruta = reverse("objetos:pagar_envio", args=[self.org.slug, self.objeto.uuid, self.reclamo.uuid])
-        respuesta = self.client.post(ruta, {"direccion_envio": "Av. Morelos 123", "monto_mxn": "1"})
+        respuesta = self.client.post(ruta, {
+            "direccion_envio": "Av. Morelos 123", "monto_mxn": "1", "metodo_pago": "oxxo",
+        })
         self.assertRedirects(respuesta, checkout, fetch_redirect_response=False)
+        self.assertEqual(crear_sesion.call_args.kwargs["payment_method_types"], ["card"])
         self.solicitud.refresh_from_db()
         self.assertEqual(self.solicitud.monto_mxn, Decimal("90.00"))
         self.assertEqual(self.solicitud.stripe_session_id, "cs_test_envio")
+
+    @override_settings(STRIPE_SECRET_KEY="sk_test_mock")
+    @patch("stripe.checkout.Session.create")
+    def test_checkout_con_clave_rechazada_muestra_un_aviso_y_permite_reintentar(self, crear_sesion):
+        self.objeto.estado = ObjetoEncontrado.Estado.RECLAMO_APROBADO
+        self.objeto.save(update_fields=["estado"])
+        Membresia.objects.create(organizacion=self.org, usuario=self.solicitante)
+        self.client.force_login(self.solicitante)
+        checkout = "https://checkout.stripe.com/c/pay/cs_test_tarjeta"
+        crear_sesion.side_effect = [
+            stripe.AuthenticationError(
+                "Invalid API Key", http_status=401,
+                headers={"request-id": "req_demo"},
+            ),
+            {"id": "cs_test_tarjeta", "url": checkout},
+        ]
+        ruta = reverse("objetos:pagar_envio", args=[self.org.slug, self.objeto.uuid, self.reclamo.uuid])
+        datos = {"direccion_envio": "Av. Morelos 123"}
+        with self.assertLogs("objetos.pagos", level="WARNING") as logs:
+            respuesta = self.client.post(ruta, datos, follow=True)
+        self.assertContains(respuesta, "Stripe rechazó la clave de prueba o sus permisos")
+        self.assertIn("req_demo", logs.output[0])
+        self.solicitud.refresh_from_db()
+        self.assertEqual(self.solicitud.stripe_session_id, "")
+
+        respuesta = self.client.post(ruta, datos)
+        self.assertRedirects(respuesta, checkout, fetch_redirect_response=False)
+        self.assertEqual(
+            [llamada.kwargs["payment_method_types"] for llamada in crear_sesion.call_args_list],
+            [["card"], ["card"]],
+        )
 
     def test_webhook_oxxo_pendiente_y_confirmacion_repetida(self):
         from .pagos import procesar_evento_stripe
@@ -459,7 +485,3 @@ def test_cache_resumen_y_control_de_consultas(self):
         tercer_resumen = obtener_resumen_organizacion(self.org.id)
 
     self.assertEqual(tercer_resumen["resumen_general"]["total_sin_reclamar"], 1)
-import hashlib
-import hmac
-import json
-from time import time

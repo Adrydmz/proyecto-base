@@ -1,4 +1,5 @@
 import json
+import logging
 from decimal import Decimal
 import stripe
 from django.conf import settings
@@ -9,12 +10,33 @@ from django.utils import timezone
 from .models import EventoWebhookStripe, ObjetoEncontrado, Reclamo, SolicitudEnvioPago
 from .services import calcular_tarifa_envio
 
+logger = logging.getLogger(__name__)
+
 
 def configurar_stripe_pruebas():
     secret_key = getattr(settings, "STRIPE_SECRET_KEY", "") or ""
     if not secret_key.startswith(("sk_test_", "rk_test_")):
         raise ValidationError("Configura una clave de prueba de Stripe para abrir Checkout.")
     stripe.api_key = secret_key
+
+
+def mensaje_error_checkout(exc):
+    parametro = getattr(exc, "param", None) or getattr(exc, "invalid_param", None)
+    logger.warning(
+        "Checkout de entrega rechazado por Stripe: tipo=%s estado=%s codigo=%s parametro=%s solicitud=%s",
+        type(exc).__name__, exc.http_status, exc.code,
+        parametro, exc.request_id,
+    )
+    if isinstance(exc, (stripe.AuthenticationError, stripe.PermissionError)):
+        return "Stripe rechazó la clave de prueba o sus permisos. Revisa la configuración del servidor."
+    if isinstance(exc, stripe.APIConnectionError):
+        return "Obfinder no pudo conectarse a Stripe. Inténtalo de nuevo en un momento."
+    if exc.code == "resource_missing":
+        return "Stripe no encontró la sesión anterior. Verifica que la clave sea del mismo entorno de prueba con el que se inició el pago."
+    return (
+        f"Stripe no abrió Checkout. Referencia del intento: {exc.request_id}."
+        if exc.request_id else "Stripe no abrió Checkout. Intenta de nuevo o solicita ayuda al administrador."
+    )
 
 
 @transaction.atomic
@@ -52,12 +74,15 @@ def crear_sesion_checkout_envio(
     if existente and existente.estado == SolicitudEnvioPago.EstadoPago.PENDIENTE and existente.stripe_session_id:
         sesion = stripe.checkout.Session.retrieve(existente.stripe_session_id)
         if sesion["status"] == "open":
-            if direccion_limpia != existente.direccion_envio or modalidad != existente.modalidad:
-                stripe.checkout.Session.expire(existente.stripe_session_id)
-            else:
+            if (
+                direccion_limpia == existente.direccion_envio
+                and modalidad == existente.modalidad
+                and sesion["payment_method_types"] == ["card"]
+            ):
                 return existente, sesion
+            stripe.checkout.Session.expire(existente.stripe_session_id)
         if sesion["status"] == "complete":
-            raise ValidationError("El pago está pendiente de confirmación. Si elegiste OXXO, paga el cupón para completar el envío.")
+            raise ValidationError("Ya hay un pago pendiente de confirmación para este reclamo.")
 
     tarifa_raw = settings.RECOLECCION_MXN if recoleccion else calcular_tarifa_envio(reclamo.objeto)
     monto_mxn = (
@@ -82,7 +107,7 @@ def crear_sesion_checkout_envio(
 
     sesion = stripe.checkout.Session.create(
         mode="payment",
-        payment_method_types=["card", "oxxo"],
+        payment_method_types=["card"],
         line_items=[
             {
                 "price_data": {

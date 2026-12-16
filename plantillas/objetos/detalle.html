@@ -107,7 +107,7 @@
               {% endif %}
             {% elif objeto.estado == "reclamo_aprobado" and reclamo.solicitante_id == user.id %}
               {% if pago.estado == "pendiente" or request.GET.pago == "verificando" %}
-                <p class="text-muted">Esperando la confirmación de Stripe. Si elegiste OXXO, paga el cupón para completar la solicitud.</p>
+                <p class="text-muted">Esperando la confirmación de Stripe.</p>
               {% endif %}
               <div class="row g-2">
                 {% if organizacion.punto_recoleccion %}
