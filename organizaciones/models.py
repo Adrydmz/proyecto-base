@@ -11,6 +11,8 @@ class Organizacion(models.Model):
         TERMINAL = "terminal", "Terminal"
 
     nombre = models.CharField(max_length=120)
+    descripcion = models.TextField("descripción", max_length=1200, blank=True)
+    icono = models.ImageField("icono", upload_to="organizaciones/iconos/", blank=True)
     slug = models.SlugField(max_length=140, unique=True)
     tipo = models.CharField(max_length=20, choices=TipoEspacio.choices)
     aprobada = models.BooleanField(default=False)

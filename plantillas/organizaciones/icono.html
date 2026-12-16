@@ -1,0 +1,6 @@
+{% load static %}
+{% if org.icono and org.operativa %}
+  <img class="dashboard-icon organization-icon" src="{% url 'organizaciones:icono' org.slug %}?v={{ org.icono.name|urlencode }}" alt="" width="48" height="48">
+{% else %}
+  <img class="dashboard-icon organization-icon" src="{% static 'img/organizaciones_icono.png' %}" alt="" width="48" height="48">
+{% endif %}

@@ -130,6 +130,7 @@ body.rail-collapsed { --rail-width: 4.8rem; }
 .dashboard-nav-card, .organization-card { transition: transform .16s ease, box-shadow .16s ease; }
 .dashboard-nav-card:hover, .organization-card:hover { transform: translateY(-3px); box-shadow: 0 13px 25px #2025311a; }
 .dashboard-icon { width: 3rem; height: 3rem; object-fit: contain; }
+.organization-icon { flex: 0 0 auto; border-radius: .65rem; }
 .section-intro { max-width: 37rem; }
 .organization-card { border-top: 3px solid #b7431a; }
 .organization-card .card-body { min-height: 13rem; }

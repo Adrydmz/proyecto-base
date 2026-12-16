@@ -1,12 +1,17 @@
 from datetime import timedelta
+from io import BytesIO
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import stripe
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import get_resolver, reverse
 from django.utils import timezone
+from PIL import Image
 
 from .models import Membresia, Organizacion, SolicitudSuscripcion
 
@@ -170,6 +175,78 @@ class OrganizacionesFlujoTests(TestCase):
         self.assertEqual(crear_sesion.call_args.kwargs["allowed_payment_method_types"], ["card"])
         self.org.refresh_from_db()
         self.assertEqual(self.org.stripe_plan_checkout_id, "cs_test_plan")
+
+    @override_settings(STRIPE_SECRET_KEY="sk_test_demo", STRIPE_PRECIO_MENSUAL_ID="price_TU_PRECIO_MENSUAL_ID")
+    @patch("stripe.Price.retrieve")
+    def test_plan_detecta_el_precio_de_ejemplo_antes_de_consultar_stripe(self, recuperar_precio):
+        self.client.force_login(self.admin)
+        respuesta = self.client.post(reverse("organizaciones:pagar_plan", args=[self.org.slug]), follow=True)
+        self.assertContains(respuesta, "Configura STRIPE_PRECIO_MENSUAL_ID")
+        self.assertNotContains(respuesta, "Abrir Checkout del plan mensual")
+        recuperar_precio.assert_not_called()
+
+    @override_settings(STRIPE_SECRET_KEY="sk_test_demo", STRIPE_PRECIO_MENSUAL_ID="price_demo")
+    @patch("stripe.Price.retrieve")
+    def test_plan_reporta_precio_ajeno_al_entorno_con_referencia(self, recuperar_precio):
+        recuperar_precio.side_effect = stripe.InvalidRequestError(
+            "No such price", "price", code="resource_missing", http_status=404,
+            headers={"request-id": "req_precio_demo"},
+        )
+        self.client.force_login(self.admin)
+        with self.assertLogs("objetos.pagos", level="WARNING") as logs:
+            respuesta = self.client.post(reverse("organizaciones:pagar_plan", args=[self.org.slug]), follow=True)
+        self.assertContains(respuesta, "Stripe no encontró el precio mensual")
+        self.assertContains(respuesta, "req_precio_demo")
+        self.assertIn("Checkout de plan mensual", logs.output[0])
+
+    def test_solicitud_muestra_descripcion_y_datos_solo_a_titular_y_autorizados(self):
+        self.externo.email = "solicitante@example.test"
+        self.externo.save(update_fields=["email"])
+        solicitud = Organizacion.objects.create(
+            nombre="Campus pendiente", slug="campus-pendiente-detalle", creada_por=self.externo,
+            descripcion="Oficina de objetos perdidos en el edificio A.", requiere_plan=True,
+        )
+        ruta = reverse("organizaciones:miembros", args=[solicitud.slug])
+        self.client.force_login(self.miembro)
+        self.assertEqual(self.client.get(ruta).status_code, 404)
+        self.miembro.user_permissions.add(Permission.objects.get(
+            content_type__app_label="organizaciones", codename="aprobar_solicitud_organizacion",
+        ))
+        respuesta = self.client.get(ruta)
+        self.assertContains(respuesta, self.externo.email)
+        self.assertContains(respuesta, solicitud.descripcion)
+        self.assertContains(respuesta, "Aprobar solicitud")
+        self.client.force_login(self.externo)
+        respuesta = self.client.get(ruta)
+        self.assertContains(respuesta, self.externo.email)
+        self.assertNotContains(respuesta, "Aprobar solicitud")
+
+    def test_solo_lider_puede_subir_icono_y_se_serve_webp_transparente(self):
+        Membresia.objects.create(
+            organizacion=self.org, usuario=self.miembro, rol=Membresia.Rol.ENCARGADO
+        )
+        self.admin.is_superuser = True
+        self.admin.save(update_fields=["is_superuser"])
+        ruta = reverse("organizaciones:editar", args=[self.org.slug])
+        png = BytesIO()
+        Image.new("RGBA", (512, 256), (10, 20, 30, 0)).save(png, format="PNG")
+        datos = {
+            "nombre": self.org.nombre,
+            "tipo": Organizacion.TipoEspacio.CAMPUS,
+            "cupo_suscripciones": 20,
+        }
+        with TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            self.client.force_login(self.admin)
+            archivo = SimpleUploadedFile("icono.png", png.getvalue(), "image/png")
+            self.assertEqual(self.client.post(ruta, {**datos, "icono": archivo}).status_code, 403)
+            self.client.force_login(self.miembro)
+            archivo = SimpleUploadedFile("icono.png", png.getvalue(), "image/png")
+            self.assertRedirects(self.client.post(ruta, {**datos, "icono": archivo}), reverse("organizaciones:lista"))
+            respuesta = self.client.get(reverse("organizaciones:icono", args=[self.org.slug]))
+            self.assertEqual(respuesta["Content-Type"], "image/webp")
+            with Image.open(BytesIO(b"".join(respuesta.streaming_content))) as icono:
+                self.assertEqual(icono.size, (256, 128))
+                self.assertEqual(icono.convert("RGBA").getpixel((0, 0))[3], 0)
 
     def test_solicitud_duplicada_no_da_acceso_y_el_lider_puede_resolverla(self):
         Membresia.objects.create(organizacion=self.org, usuario=self.admin, rol=Membresia.Rol.ENCARGADO)

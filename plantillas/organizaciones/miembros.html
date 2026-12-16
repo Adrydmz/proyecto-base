@@ -2,9 +2,12 @@
 {% block titulo %}{{ organizacion.nombre }}{% endblock %}
 {% block contenido %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
-  <div>
-    <h1 class="h2">{{ organizacion.nombre }}</h1>
-    <p class="text-muted mb-0">{{ organizacion.get_tipo_display }}</p>
+  <div class="d-flex align-items-center gap-3">
+    {% include "organizaciones/icono.html" with org=organizacion %}
+    <div>
+      <h1 class="h2 mb-1">{{ organizacion.nombre }}</h1>
+      <p class="text-muted mb-0">{{ organizacion.get_tipo_display }}</p>
+    </div>
   </div>
   <div class="d-flex flex-wrap gap-2">
     <a class="btn btn-outline-secondary" href="{% url 'organizaciones:lista' %}">← Organizaciones</a>
@@ -16,8 +19,46 @@
   </div>
 </div>
 
+{% if puede_ver_solicitante or organizacion.descripcion %}
+  <section class="card card-body p-4 mb-4" aria-labelledby="resumen-solicitud">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+      <h2 class="h5 mb-0" id="resumen-solicitud">{% if puede_ver_solicitante %}Solicitud de organización{% else %}Sobre la organización{% endif %}</h2>
+      {% if puede_ver_solicitante %}
+        <span class="org-state{% if organizacion.operativa %} org-state-active{% endif %}">{% include "organizaciones/estado.html" with org=organizacion %}</span>
+      {% endif %}
+    </div>
+    {% if puede_ver_solicitante %}
+      <dl class="row g-3 mb-3">
+        <div class="col-sm-6">
+          <dt class="small">Solicitante</dt>
+          <dd class="mb-0 text-break">{{ organizacion.creada_por.get_full_name|default:organizacion.creada_por.username }}</dd>
+          {% if organizacion.creada_por.email %}<dd class="mb-0 text-muted text-break">{{ organizacion.creada_por.email }}</dd>{% endif %}
+        </div>
+        <div class="col-sm-6">
+          <dt class="small">Fecha de solicitud</dt>
+          <dd class="mb-0">{{ organizacion.creada_en|date:"j F Y, H:i" }}</dd>
+          {% if organizacion.aprobada_en %}
+            <dt class="small mt-2">Fecha de aprobación</dt>
+            <dd class="mb-0">{{ organizacion.aprobada_en|date:"j F Y, H:i" }}</dd>
+          {% endif %}
+        </div>
+      </dl>
+    {% endif %}
+    {% if organizacion.descripcion %}
+      <h3 class="h6">Descripción</h3>
+      <p class="mb-0 text-break">{{ organizacion.descripcion|linebreaksbr }}</p>
+    {% endif %}
+    {% if puede_aprobar %}
+      <form method="post" class="mt-3" action="{% url 'organizaciones:aprobar' slug=organizacion.slug %}">
+        {% csrf_token %}
+        <button class="btn btn-primary" type="submit">Aprobar solicitud</button>
+      </form>
+    {% endif %}
+  </section>
+{% endif %}
+
 {% if puede_pagar_plan %}
-  <section class="card mb-4 organization-card">
+  <section class="card mb-4 organization-card" id="plan-mensual">
     <div class="card-body p-4">
       <h2 class="h5">Plan mensual de la organización</h2>
       {% if not organizacion.aprobada %}
@@ -26,15 +67,22 @@
         <p class="mb-0">Plan activo hasta el <strong>{{ organizacion.plan_pagado_hasta|date:"j F Y, H:i" }}</strong>.</p>
       {% elif organizacion.plan_contratado %}
         <p class="mb-0">La suscripción en Stripe está registrada. Si no hay un período pagado vigente, el acceso se activa cuando se confirma la factura correspondiente.</p>
+      {% elif not precio_mensual_configurado %}
+        <p class="mb-2"><strong>Solicitud aprobada.</strong> Falta configurar el precio mensual de prueba para habilitar el pago.</p>
+        {% if user.is_superuser %}
+          <p class="mb-0">Configura <code>STRIPE_PRECIO_MENSUAL_ID</code> con un ID <code>price_…</code> del entorno de prueba.</p>
+        {% else %}
+          <p class="mb-0">La plataforma debe completar la configuración del plan.</p>
+        {% endif %}
       {% else %}
         {% if request.GET.pago == "verificando" %}
           <p>Stripe está confirmando el pago. Actualiza esta página en un momento.</p>
         {% else %}
-          <p>La solicitud está aprobada. Revisa el precio en Stripe y confirma el pago de prueba para activar el espacio durante el primer mes.</p>
+          <p><strong>Solicitud aprobada.</strong> Abre Stripe para revisar el precio mensual. La organización se activa cuando Stripe confirma el primer pago de prueba.</p>
         {% endif %}
         <form method="post" action="{% url 'organizaciones:pagar_plan' slug=organizacion.slug %}">
           {% csrf_token %}
-          <button type="submit" class="btn btn-primary">Aceptar y pagar en Stripe</button>
+          <button type="submit" class="btn btn-primary">Abrir Checkout del plan mensual</button>
         </form>
         {% include "objetos/tarjeta_prueba.html" %}
       {% endif %}

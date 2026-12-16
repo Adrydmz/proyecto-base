@@ -22,6 +22,7 @@ def aprobar_organizaciones(modeladmin, request, queryset):
 @admin.register(Organizacion)
 class OrganizacionAdmin(admin.ModelAdmin):
     change_form_template = "admin/organizaciones/organizacion/change_form.html"
+    exclude = ("icono",)
     list_display = ["nombre", "tipo", "creada_por", "aprobada", "plan_pagado_hasta", "creada_en"]
     list_filter = ["tipo", "aprobada"]
     search_fields = ["nombre", "slug"]

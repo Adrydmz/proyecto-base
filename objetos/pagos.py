@@ -20,11 +20,11 @@ def configurar_stripe_pruebas():
     stripe.api_key = secret_key
 
 
-def mensaje_error_checkout(exc):
+def mensaje_error_checkout(exc, *, flujo="entrega", recurso_faltante="la sesión anterior"):
     parametro = getattr(exc, "param", None) or getattr(exc, "invalid_param", None)
     logger.warning(
-        "Checkout de entrega rechazado por Stripe: tipo=%s estado=%s codigo=%s parametro=%s solicitud=%s",
-        type(exc).__name__, exc.http_status, exc.code,
+        "Checkout de %s rechazado por Stripe: tipo=%s estado=%s codigo=%s parametro=%s solicitud=%s",
+        flujo, type(exc).__name__, exc.http_status, exc.code,
         parametro, exc.request_id,
     )
     if isinstance(exc, (stripe.AuthenticationError, stripe.PermissionError)):
@@ -32,7 +32,10 @@ def mensaje_error_checkout(exc):
     if isinstance(exc, stripe.APIConnectionError):
         return "Obfinder no pudo conectarse a Stripe. Inténtalo de nuevo en un momento."
     if exc.code == "resource_missing":
-        return "Stripe no encontró la sesión anterior. Verifica que la clave sea del mismo entorno de prueba con el que se inició el pago."
+        detalle = f"Stripe no encontró {recurso_faltante}. Verifica que pertenece al mismo entorno de prueba que la clave de Stripe."
+        if exc.request_id:
+            detalle += f" Referencia: {exc.request_id}."
+        return detalle
     return (
         f"Stripe no abrió Checkout. Referencia del intento: {exc.request_id}."
         if exc.request_id else "Stripe no abrió Checkout. Intenta de nuevo o solicita ayuda al administrador."

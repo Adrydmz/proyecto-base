@@ -11,7 +11,13 @@
         <h1 class="h3 mb-0">Editar organización</h1>
         <a href="{% url 'organizaciones:lista' %}" class="btn btn-sm btn-outline-secondary">← Volver</a>
       </div>
-      <form method="post">
+      {% if form.icono and object.icono %}
+        <div class="d-flex align-items-center gap-2 mb-3">
+          {% include "organizaciones/icono.html" with org=object %}
+          <span class="text-muted">Icono actual</span>
+        </div>
+      {% endif %}
+      <form method="post" enctype="multipart/form-data">
         {% csrf_token %}
         {{ form|crispy }}
         <div class="d-flex gap-2 mt-3">

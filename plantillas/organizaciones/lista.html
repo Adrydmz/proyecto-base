@@ -1,5 +1,4 @@
 {% extends "_base.html" %}
-{% load static %}
 {% block titulo %}{% if solo_objetos %}Objetos{% else %}Organizaciones{% endif %}{% endblock %}
 {% block contenido %}
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
@@ -21,7 +20,7 @@
       <article class="card organization-card h-100">
         <div class="card-body d-flex flex-column p-4">
           <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
-            <img class="dashboard-icon" src="{% static 'img/organizaciones_icono.png' %}" alt="">
+            {% include "organizaciones/icono.html" %}
             <span class="org-state{% if org.operativa %} org-state-active{% endif %}">{% include "organizaciones/estado.html" %}</span>
           </div>
           <h2 class="h5 organization-name mb-1">{{ org.nombre }}</h2>
@@ -45,8 +44,13 @@
               {% endif %}
             {% endif %}
             {% if not solo_objetos %}
-              {% if user.is_superuser or org.id in encargadas_ids or org.creada_por_id == user.id %}
+              {% if not org.aprobada and perms.organizaciones.aprobar_solicitud_organizacion %}
+                <a class="btn btn-outline-primary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">Ver solicitud</a>
+              {% elif user.is_superuser or org.id in encargadas_ids or org.creada_por_id == user.id %}
                 <a class="btn btn-outline-primary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">{% if org.operativa %}Administrar{% else %}Ver solicitud{% endif %}</a>
+                {% if org.aprobada and not org.operativa and not org.plan_contratado %}
+                  <a class="btn btn-primary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}#plan-mensual">Pagar plan</a>
+                {% endif %}
               {% elif org.id in miembro_ids %}
                 <a class="btn btn-outline-secondary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">Mi membresía</a>
               {% elif user.is_authenticated and org.operativa %}

@@ -5,7 +5,7 @@ from allauth.account.models import EmailAddress
 from django import forms
 from django.db import transaction
 from django.db.models import Q
-from django.http import Http404
+from django.http import FileResponse, Http404
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -17,13 +17,16 @@ from django.utils.text import slugify
 from django.utils import timezone
 from django.views.generic import CreateView, ListView, UpdateView, View
 
+from objetos.pagos import mensaje_error_checkout
 from .aprobaciones import PERMISO_APROBAR_ORGANIZACION, aprobar_solicitudes
+from .forms import EditarOrganizacionForm
 from .models import (
     InvitacionOrganizacion,
     Membresia,
     Organizacion,
     SolicitudSuscripcion,
 )
+from .pagos import crear_checkout_mensual, precio_mensual_configurado
 
 
 class ListaOrganizacionesView(ListView):
@@ -72,7 +75,7 @@ class CatalogosView(LoginRequiredMixin, ListaOrganizacionesView):
 
 class CrearOrganizacionView(LoginRequiredMixin, CreateView):
     model = Organizacion
-    fields = ["nombre", "tipo"]
+    fields = ["nombre", "tipo", "descripcion"]
     template_name = "organizaciones/crear.html"
 
     @transaction.atomic
@@ -211,16 +214,22 @@ def _requerir_encargado(user, organizacion):
 
 class EditarOrganizacionView(LoginRequiredMixin, UpdateView):
     model = Organizacion
-    fields = ["nombre", "tipo", "cupo_suscripciones", "punto_recoleccion"]
+    form_class = EditarOrganizacionForm
     template_name = "organizaciones/editar.html"
     slug_url_kwarg = "slug"
     slug_field = "slug"
 
+    def puede_subir_icono(self, organizacion):
+        return organizacion.operativa and organizacion.membresias.filter(
+            usuario=self.request.user, activa=True, rol=Membresia.Rol.ENCARGADO
+        ).exists()
+
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
-        form.fields["cupo_suscripciones"].label = "Cupo de miembros con rol Usuario"
-        form.fields["punto_recoleccion"].label = "Punto de recolección"
-        form.fields["punto_recoleccion"].help_text = "Dirección y oficina o ventanilla que aparecerán en el comprobante."
+        if not self.puede_subir_icono(self.object):
+            if "icono" in self.request.FILES:
+                raise PermissionDenied("El líder de la organización gestiona el icono.")
+            form.fields.pop("icono")
         return form
 
     def get_object(self, queryset=None):
@@ -232,16 +241,44 @@ class EditarOrganizacionView(LoginRequiredMixin, UpdateView):
         messages.success(self.request, "Organización actualizada.")
         return reverse("organizaciones:lista")
 
+    @transaction.atomic
+    def form_valid(self, form):
+        actual = Organizacion.objects.select_for_update().get(pk=form.instance.pk)
+        if "icono" in form.changed_data:
+            if not self.puede_subir_icono(actual):
+                raise PermissionDenied("El líder de la organización gestiona el icono.")
+            if actual.icono:
+                storage, nombre = actual.icono.storage, actual.icono.name
+                transaction.on_commit(lambda: storage.delete(nombre), robust=True)
+        else:
+            form.instance.icono = actual.icono.name
+        return super().form_valid(form)
+
+
+class IconoOrganizacionView(View):
+    def get(self, request, slug):
+        org = get_object_or_404(Organizacion.operativas().only("icono"), slug=slug)
+        if not org.icono:
+            raise Http404
+        try:
+            response = FileResponse(org.icono.open("rb"), content_type="image/webp")
+        except FileNotFoundError as exc:
+            raise Http404 from exc
+        response["Cache-Control"] = "public, max-age=300"
+        return response
+
 
 class GestionarMiembrosView(LoginRequiredMixin, View):
     def get(self, request, slug):
-        org = get_object_or_404(Organizacion, slug=slug)
+        org = get_object_or_404(Organizacion.objects.select_related("creada_por"), slug=slug)
         membresia = _membresia_activa(request.user, org)
         propietario = org.creada_por_id == request.user.pk
+        puede_aprobar = request.user.has_perm(PERMISO_APROBAR_ORGANIZACION)
+        puede_revisar = puede_aprobar and not org.aprobada
         gestor = org.operativa and (
             request.user.is_superuser or (membresia and membresia.rol == Membresia.Rol.ENCARGADO)
         )
-        if not org.operativa and not (propietario or membresia or request.user.is_superuser):
+        if not org.operativa and not (propietario or membresia or request.user.is_superuser or puede_revisar):
             raise Http404
         solicitudes = org.solicitudes_suscripcion.select_related("usuario")
         return render(request, "organizaciones/miembros.html", {
@@ -249,6 +286,9 @@ class GestionarMiembrosView(LoginRequiredMixin, View):
             "membresia_actual": membresia,
             "es_encargado": gestor,
             "puede_pagar_plan": propietario or request.user.is_superuser,
+            "puede_ver_solicitante": propietario or puede_aprobar,
+            "puede_aprobar": puede_revisar,
+            "precio_mensual_configurado": bool(precio_mensual_configurado()),
             "solicitud_propia": solicitudes.filter(usuario=request.user).first(),
             "solicitudes": solicitudes.filter(estado=SolicitudSuscripcion.Estado.PENDIENTE) if gestor else (),
             "membresias": org.membresias.filter(activa=True).select_related("usuario") if gestor else (),
@@ -305,8 +345,6 @@ class ResolverMembresiaView(LoginRequiredMixin, View):
 
 class PagarPlanView(LoginRequiredMixin, View):
     def post(self, request, slug):
-        from .pagos import crear_checkout_mensual
-
         org = get_object_or_404(Organizacion, slug=slug, aprobada=True)
         if org.creada_por_id != request.user.pk and not request.user.is_superuser:
             _requerir_encargado(request.user, org)
@@ -316,8 +354,8 @@ class PagarPlanView(LoginRequiredMixin, View):
             return redirect(crear_checkout_mensual(org.pk, request.user.email, url))
         except ValidationError as exc:
             messages.error(request, exc.messages[0])
-        except stripe.StripeError:
-            messages.error(request, "Stripe no pudo abrir el pago. Intenta de nuevo.")
+        except stripe.StripeError as exc:
+            messages.error(request, mensaje_error_checkout(exc, flujo="plan mensual"))
         return redirect("organizaciones:miembros", slug=slug)
 
 

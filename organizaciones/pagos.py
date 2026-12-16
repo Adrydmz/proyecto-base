@@ -1,12 +1,20 @@
 from datetime import datetime, timezone
+import re
 
 import stripe
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from objetos.pagos import configurar_stripe_pruebas
+from objetos.pagos import configurar_stripe_pruebas, mensaje_error_checkout
 from .models import Membresia, Organizacion
+
+
+def precio_mensual_configurado():
+    precio_id = settings.STRIPE_PRECIO_MENSUAL_ID.strip()
+    if re.fullmatch(r"price_[A-Za-z0-9]+", precio_id):
+        return precio_id
+    return None
 
 
 @transaction.atomic
@@ -14,9 +22,9 @@ def crear_checkout_mensual(organizacion_id, correo, url):
     org = Organizacion.objects.select_for_update().get(pk=organizacion_id)
     if not org.aprobada or org.plan_contratado:
         raise ValidationError("La organización requiere aprobación y solo puede tener un plan de Stripe a la vez.")
-    precio_id = settings.STRIPE_PRECIO_MENSUAL_ID
-    if not precio_id.startswith("price_"):
-        raise ValidationError("El plan mensual de prueba requiere configurar su precio en Stripe.")
+    precio_id = precio_mensual_configurado()
+    if not precio_id:
+        raise ValidationError("Configura STRIPE_PRECIO_MENSUAL_ID con el ID de un precio mensual de prueba de Stripe.")
     configurar_stripe_pruebas()
     if org.stripe_plan_checkout_id:
         sesion = stripe.checkout.Session.retrieve(org.stripe_plan_checkout_id)
@@ -25,15 +33,20 @@ def crear_checkout_mensual(organizacion_id, correo, url):
         if sesion["status"] == "complete" and not org.stripe_plan_id:
             raise ValidationError("El pago se está verificando. Actualiza esta página en un momento.")
 
-    precio = stripe.Price.retrieve(precio_id)
+    try:
+        precio = stripe.Price.retrieve(precio_id)
+    except stripe.StripeError as exc:
+        raise ValidationError(mensaje_error_checkout(
+            exc, flujo="plan mensual", recurso_faltante="el precio mensual de STRIPE_PRECIO_MENSUAL_ID",
+        )) from exc
     if not isinstance(precio, dict):
         precio = precio.to_dict()
     recurrente = precio.get("recurring") or {}
     if (
-        not precio.get("active") or recurrente.get("interval") != "month"
+        not precio.get("active") or precio.get("livemode") or recurrente.get("interval") != "month"
         or recurrente.get("interval_count") != 1 or not precio.get("unit_amount")
     ):
-        raise ValidationError("Configura un precio de pago activo con un intervalo de un mes.")
+        raise ValidationError("El precio configurado debe estar activo en el entorno de prueba y cobrarse cada mes.")
     sesion = stripe.checkout.Session.create(
         mode="subscription",
         allowed_payment_method_types=["card"],
