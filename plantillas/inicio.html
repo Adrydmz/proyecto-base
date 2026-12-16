@@ -3,17 +3,17 @@
 {% block titulo %}Inicio{% endblock titulo %}
 
 {% block contenido %}
-  <div class="py-4">
-    <h1 class="mb-3">Objetos Perdidos</h1>
+  <div class="site-hero p-4 p-md-5 mb-4">
+    <h1 class="display-5 mb-3">Encuentra lo que perdiste</h1>
 
     {% if user.is_authenticated %}
-      <p class="lead mb-4">Hola, {{ user.email }}. Qué bueno verte de nuevo.</p>
+      <p class="lead mb-4">Consulta los objetos encontrados en tus organizaciones.</p>
 
       <div class="row g-3">
         <div class="col-md-6">
           <div class="card h-100">
             <div class="card-body d-flex flex-column">
-              <h2 class="h5 card-title">Mis organizaciones</h2>
+              <h2 class="h5 card-title">Organizaciones</h2>
               <p class="card-text text-muted">
                 Consulta las organizaciones a las que perteneces y administra sus objetos registrados.
               </p>
@@ -29,13 +29,13 @@
         <div class="col-md-6">
           <div class="card h-100">
             <div class="card-body d-flex flex-column">
-              <h2 class="h5 card-title">Crear organización</h2>
+              <h2 class="h5 card-title">Objetos encontrados</h2>
               <p class="card-text text-muted">
-                Da de alta una nueva organización para comenzar a registrar y gestionar objetos perdidos.
+                Explora el catálogo de las organizaciones a las que perteneces.
               </p>
               <div class="mt-auto">
-                <a href="{% url 'organizaciones:crear' %}" class="btn btn-outline-primary">
-                  + Nueva organización
+                <a href="{% url 'organizaciones:catalogos' %}" class="btn btn-outline-primary">
+                  Ver objetos
                 </a>
               </div>
             </div>

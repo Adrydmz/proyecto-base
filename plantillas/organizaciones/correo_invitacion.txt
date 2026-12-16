@@ -1,0 +1,4 @@
+Te invitaron a {{ organizacion.nombre }} con el rol {{ rol }} en Obfinder.
+
+Abre el enlace e inicia sesión con el correo que recibió esta invitación.
+{{ url_aceptar }}

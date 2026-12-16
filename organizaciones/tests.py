@@ -1,9 +1,10 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
 from django.test import Client, TestCase
-from django.urls import get_resolver
+from django.urls import get_resolver, reverse
 
-from .models import Membresia, Organizacion
+from .models import Membresia, Organizacion, SolicitudSuscripcion
 
 Usuario = get_user_model()
 
@@ -57,6 +58,49 @@ class OrganizacionesFlujoTests(TestCase):
                     usuario=self.miembro,
                     rol=Membresia.Rol.PERSONAL,
                 )
+
+    def test_solo_lider_autorizado_puede_crear_una_organizacion(self):
+        self.client.force_login(self.admin)
+        url = reverse("organizaciones:crear")
+        datos = {"nombre": "Campus Norte", "tipo": Organizacion.TipoEspacio.CAMPUS}
+        self.assertEqual(self.client.post(url, datos).status_code, 403)
+        self.admin.user_permissions.add(Permission.objects.get(
+            content_type__app_label="organizaciones", codename="crear_organizacion_como_lider"
+        ))
+        self.assertEqual(self.client.post(url, datos).status_code, 302)
+        creada = Organizacion.objects.get(nombre="Campus Norte")
+        self.assertFalse(creada.aprobada)
+        self.assertEqual(creada.membresias.get(usuario=self.admin).rol, Membresia.Rol.ENCARGADO)
+
+    def test_solicitud_duplicada_no_da_acceso_y_el_lider_puede_resolverla(self):
+        Membresia.objects.create(organizacion=self.org, usuario=self.admin, rol=Membresia.Rol.ENCARGADO)
+        self.client.force_login(self.externo)
+        catalogo = reverse("objetos:lista", args=[self.org.slug])
+        solicitar = reverse("organizaciones:solicitar_suscripcion", args=[self.org.slug])
+        for _ in range(2):
+            self.assertEqual(self.client.post(solicitar).status_code, 302)
+        self.assertEqual(self.client.get(catalogo).status_code, 404)
+        solicitud = SolicitudSuscripcion.objects.get(organizacion=self.org, usuario=self.externo)
+        resolver = reverse("organizaciones:resolver_membresia", args=[self.org.slug, solicitud.pk])
+        self.assertEqual(self.client.post(resolver, {"accion": "aceptar"}).status_code, 404)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(resolver, {"accion": "aceptar"}).status_code, 302)
+        self.assertEqual(self.client.post(resolver, {"accion": "rechazar"}).status_code, 302)
+        solicitud.refresh_from_db()
+        self.assertEqual(solicitud.estado, SolicitudSuscripcion.Estado.APROBADA)
+        self.client.force_login(self.externo)
+        self.assertEqual(self.client.get(catalogo).status_code, 200)
+        self.assertEqual(self.client.get(reverse("objetos:panel", args=[self.org.slug])).status_code, 403)
+
+    def test_el_rol_del_panel_depende_de_la_organizacion(self):
+        otra = Organizacion.objects.create(
+            nombre="Otro campus", slug="otro-campus", creada_por=self.admin, aprobada=True
+        )
+        Membresia.objects.create(organizacion=self.org, usuario=self.miembro, rol=Membresia.Rol.ENCARGADO)
+        Membresia.objects.create(organizacion=otra, usuario=self.miembro, rol=Membresia.Rol.USUARIO)
+        self.client.force_login(self.miembro)
+        self.assertEqual(self.client.get(reverse("objetos:panel", args=[self.org.slug])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("objetos:panel", args=[otra.slug])).status_code, 403)
 
     def test_acceso_restringido_a_rutas_de_organizaciones_para_usuario_no_autenticado(
         self,

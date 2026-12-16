@@ -1,178 +1,67 @@
-# Proyecto base
+# Obfinder
 
-Punto de partida para el proyecto final de Desarrollo Web Full Stack II. Ya tiene resuelto lo que construiste en la Librería y que todos los proyectos necesitan, para que dediques la semana a las funciones de tu tema:
+Obfinder ayuda a campus, centros comerciales y terminales a devolver objetos encontrados. Cada organización administra su catálogo, recibe reclamos y coordina la entrega con su propio equipo.
 
-- Django 5.2 con PostgreSQL y Redis en Docker Compose.
-- Usuario personalizado (`cuentas.UsuarioPersonalizado`) desde la primera migración.
-- django-allauth: registro e ingreso con correo, confirmación obligatoria, cambio y reinicio de contraseña, límite de intentos y, opcionalmente, GitHub y Google.
-- Correos propios en texto y HTML; servicio de correo configurable desde el `.env`.
-- Bootstrap 5 y crispy-forms, con la barra de navegación, los mensajes y las páginas 403, 404 y 500.
-- Configuración con environs: ningún secreto en el código.
-- Barra de depuración en desarrollo y caché con Redis.
-- Producción: `Dockerfile.prod` (Gunicorn, WhiteNoise, usuario sin privilegios), `compose.prod.yaml` y ajustes de HTTPS.
-- 17 pruebas que pasan, ejecutadas en GitHub Actions con cada `git push`.
+## Arranque local con PowerShell
 
-## Primeros pasos
+Si la carpeta ya tiene `.env`, conserva sus valores. En una instalación nueva, copia `.env.ejemplo` y genera una clave para `SECRET_KEY` con `python -c "import secrets; print(secrets.token_urlsafe(50))"`.
 
-1. Descarga `proyecto-base.tgz` de la plataforma, descomprímelo (funciona igual en Linux, macOS y en la terminal de Windows) y cámbiale el nombre a la carpeta. Antes de modificar nada, haz el primer commit con el proyecto base tal como viene:
-
-   ```
-   $ tar -xzf proyecto-base.tgz
-   $ mv proyecto-base mi-proyecto
-   $ cd mi-proyecto
-   $ git init
-   $ git add .
-   $ git commit -m "Proyecto base"
-   ```
-
-   En GitHub crea un repositorio **privado** y vacío (sin README ni `.gitignore`) y súbelo:
-
-   ```
-   $ git remote add origin https://github.com/tu-usuario/mi-proyecto.git
-   $ git branch -M main
-   $ git push -u origin main
-   ```
-
-   Un solo repositorio por equipo. En **Settings → Collaborators**, agrega a tus compañeros y al profesor.
-2. Cambia el nombre del sitio: busca `Mi proyecto` en todo el proyecto (en VS Code, Ctrl + Shift + F) y reemplázalo por el nombre de tu aplicación.
-3. Crea tu `.env` y genera una clave secreta:
-
-   ```
-   $ cp .env.ejemplo .env
-   $ python3 -c "import secrets; print(secrets.token_urlsafe(50))"
-   ```
-
-   Pega la clave en `SECRET_KEY`. Si tu Librería sigue corriendo en el puerto 8000, detenla con `docker compose down` o cambia `PUERTO` en el `.env`.
-4. Arranca, crea las tablas y el superusuario, y corre las pruebas:
-
-   ```
-   $ docker compose up -d --build
-   $ docker compose exec web python manage.py migrate
-   $ docker compose exec web python manage.py createsuperuser
-   $ docker compose exec web python manage.py test
-   ```
-
-5. Abre http://127.0.0.1:8000/. Los correos (confirmación, reinicio) aparecen en `docker compose logs web` hasta que configures el servicio de correo.
-
-### Pruebas automáticas
-
-Cada `git push` ejecuta en GitHub Actions lo mismo que hará el profesor: crea el `.env` a partir de `.env.ejemplo`, construye con Docker Compose, aplica las migraciones, revisa que no falten migraciones y corre las pruebas. El resultado aparece como una palomita verde (o una cruz roja) junto al último commit, y el detalle en la pestaña **Actions** de tu repositorio. Si sale en rojo, abre el paso que falló para ver el error.
-
-Por eso, toda variable nueva que necesite tu proyecto debe estar en `.env.ejemplo`, con un valor que sirva para desarrollo.
-
-Para un paquete nuevo: instálalo en un entorno virtual, actualiza `requirements.txt` con `pip freeze` y reconstruye con `docker compose up -d --build`, como en el tema 3.5.
-
-## Tu primera app
-
-```
-$ docker compose exec web python manage.py startapp citas
+```powershell
+docker compose up -d --build
+docker compose exec web python manage.py migrate
+docker compose exec web python manage.py check
+docker compose exec web python manage.py test
 ```
 
-1. Agrega `"citas"` a `INSTALLED_APPS`, en "Apps locales".
-2. Crea `citas/urls.py` e inclúyelo en `config/urls.py`, antes de la línea de `paginas.urls`:
+Para crear la primera cuenta administradora, usa `docker compose exec web python manage.py createsuperuser`. Abre [Obfinder local](http://localhost:8000/). Si usas el correo de consola, los mensajes se ven con `docker compose logs web`.
 
-   ```python
-   path("citas/", include("citas.urls")),
-   ```
+## Organizaciones y permisos
 
-3. Las plantillas van en `plantillas/citas/` y extienden `_base.html`. Los enlaces del menú van en `plantillas/_base.html`, en la lista marcada.
-4. Registra tus modelos en `citas/admin.py`.
+1. En Django Admin, crea el grupo **Líderes de organización**, agrega el permiso **Puede crear organizaciones como líder** y asigna el grupo a la cuenta autorizada.
+2. La cuenta crea una organización desde **Organizaciones**. Obfinder le asigna el rol **Encargado** en ese espacio. La plataforma publica el espacio mediante la acción **Aprobar organizaciones seleccionadas**.
+3. Una persona puede solicitar ingreso desde **Organizaciones**. El líder acepta o rechaza la solicitud desde **Miembros y plan**. Al aceptar, el catálogo aparece en **Objetos**. La invitación por correo requiere iniciar sesión con la dirección verificada que recibió el enlace.
+4. El líder y los superusuarios aprueban reclamos y consultan el panel. El personal registra objetos y puede confirmar una entrega si no aprobó el reclamo. El acceso a objetos y archivos comprueba la membresía en la organización del recurso.
 
-### Permisos y su prueba
+Un miembro puede tener un rol diferente en cada organización. Las solicitudes de ingreso y las invitaciones tienen su propio historial. Las fotos del catálogo y los adjuntos se sirven mediante rutas autenticadas. Las pruebas del 404 entre espacios y del 403 dentro del mismo espacio se ejecutan con `manage.py test`.
 
-Ocultar un botón no protege nada. Protege cada vista con un permiso (o con `UserPassesTestMixin` para reglas como "solo el dueño") y pruébalo:
+## Stripe de prueba
 
-```python
-# citas/views.py
-from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
-from django.views.generic import CreateView
+- Configura `STRIPE_SECRET_KEY` con una clave de prueba de Stripe.
+- Crea un precio recurrente de un mes en el entorno de prueba y configura su ID `price_…` en `STRIPE_PRECIO_MENSUAL_ID`. El líder abre ese Checkout desde **Miembros y plan**. El plan mensual queda vinculado a la organización.
+- Para una entrega a domicilio, el reclamante escribe su dirección y abre Stripe Checkout. El servidor calcula el monto. El Checkout de envío admite tarjeta y OXXO según la disponibilidad en la cuenta de Stripe. El plan mensual usa tarjeta.
+- Registra el endpoint `/webhooks/stripe/` de tu entorno en Stripe y usa su secreto `whsec_…` en `STRIPE_WEBHOOK_SECRET`. Suscribe `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `customer.subscription.updated` y `customer.subscription.deleted`.
+- Usa una [tarjeta de prueba de Stripe](https://docs.stripe.com/testing). Checkout muestra los rechazos. Un cupón OXXO deja el envío pendiente hasta que Stripe confirme el pago mediante el webhook firmado.
 
-from .models import Servicio
+## Modelo de datos
 
-
-class VistaNuevoServicio(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
-    model = Servicio
-    fields = ["nombre", "duracion", "precio"]
-    permission_required = "citas.add_servicio"
+```mermaid
+erDiagram
+    Usuario ||--o{ Membresia : participa
+    Organizacion ||--o{ Membresia : delimita
+    Organizacion ||--o{ InvitacionOrganizacion : envia
+    Organizacion ||--o{ SolicitudSuscripcion : recibe
+    Usuario ||--o{ SolicitudSuscripcion : solicita
+    Organizacion ||--o{ ObjetoEncontrado : custodia
+    ObjetoEncontrado }o--o{ EtiquetaObjeto : clasifica
+    ObjetoEncontrado ||--o{ PreguntaVerificacion : verifica
+    ObjetoEncontrado ||--o{ Reclamo : recibe
+    Usuario ||--o{ Reclamo : presenta
+    ObjetoEncontrado ||--o{ HistorialEstadoObjeto : audita
+    Reclamo ||--o| EntregaObjeto : culmina
+    Reclamo ||--o| SolicitudEnvioPago : financia
 ```
 
-```python
-# citas/tests.py
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group, Permission
-from django.test import TestCase
-from django.urls import reverse
+La membresía es única por usuario y organización para que los permisos se decidan para cada espacio. El historial conserva los cambios del objeto y la base de datos restringe a un reclamo aprobado por objeto. Cada reclamo puede tener un pago de envío. El importe y la sesión se registran en Obfinder, y los identificadores de eventos de Stripe impiden procesar dos veces el mismo webhook.
 
+## Actualizar OCI
 
-class PruebasPermisos(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        Usuario = get_user_model()
-        cls.cliente = Usuario.objects.create_user(
-            username="cliente", email="cliente@ejemplo.mx", password="Clave-segura-2026"
-        )
-        cls.personal = Usuario.objects.create_user(
-            username="personal", email="personal@ejemplo.mx", password="Clave-segura-2026"
-        )
-        grupo = Group.objects.create(name="Personal")
-        grupo.permissions.add(Permission.objects.get(codename="add_servicio"))
-        cls.personal.groups.add(grupo)
+Sincroniza el código de la versión que probaste con GitHub y aplica estos comandos en la carpeta del despliegue. El proxy de HTTPS debe enviar `Host` y `X-Forwarded-Proto` y usar el puerto de `web` (8020 de forma predeterminada). Configura `client_max_body_size 12M;` en el bloque de Obfinder si usas Nginx, para permitir que un reclamo incluya dos archivos de 5 MB. Las rutas antiguas de `/media/` deben pasar por el servicio `media` de Compose o devolver 404. Si tu proxy monta el volumen directamente, retira ese acceso antes de permitir la subida de adjuntos.
 
-    def test_cliente_no_agrega_servicios(self):
-        self.client.force_login(self.cliente)
-        respuesta = self.client.get(reverse("nuevo_servicio"))
-        self.assertEqual(respuesta.status_code, 403)
-
-    def test_personal_agrega_servicios(self):
-        self.client.force_login(self.personal)
-        respuesta = self.client.get(reverse("nuevo_servicio"))
-        self.assertEqual(respuesta.status_code, 200)
+```bash
+docker compose -f compose.prod.yaml build web
+docker compose -f compose.prod.yaml run --rm web python manage.py migrate
+docker compose -f compose.prod.yaml up -d web media
+docker compose -f compose.prod.yaml exec web python manage.py check --deploy
 ```
 
-Los grupos de tu proyecto créalos en el sitio de administración, tanto en tu computadora como en el servidor.
-
-### Imágenes y archivos
-
-`MEDIA_URL`, `MEDIA_ROOT` y Pillow ya están configurados. Agrega el `ImageField` o `FileField` a tu modelo, con `upload_to` y un validador de tamaño, y usa `enctype="multipart/form-data"` en el formulario (tema 4.5).
-
-## Publicación
-
-Sigue el tema 4.11 con estos cambios:
-
-1. **DNS:** agrega a tu zona el registro de tu proyecto, por ejemplo `citas IN A <ip-de-tu-servidor>`.
-2. **Carpeta:** `/srv/<tu-proyecto>`, con su propio `sftp.json` (`remotePath`), igual que la Librería.
-3. **Puertos:** `compose.prod.yaml` usa `127.0.0.1:8020` para Django y `127.0.0.1:8021` para los archivos subidos, para no chocar con la Librería (8010 y 8011). Si ya los usas, cámbialos con `PUERTO_WEB` y `PUERTO_MEDIA` en el `.env`.
-4. **.env del servidor:** como el de la Librería, con `COMPOSE_FILE=compose.prod.yaml`, `DEBUG=False`, claves nuevas, tu `ALLOWED_HOSTS` y `CSRF_TRUSTED_ORIGINS`, `ALLAUTH_TRUSTED_PROXY_COUNT=1`, `ADMIN_URL`, `ADMINS` y el correo de OCI. Luego `chmod 600 .env`.
-5. **Arranque:** `docker compose up -d --build`, `migrate` y `createsuperuser`.
-6. **Nginx:** `/etc/nginx/conf.d/<tu-proyecto>.conf`:
-
-   ```nginx
-   server {
-       listen 80;
-       server_name citas.tu-zona;
-
-       client_max_body_size 3M;
-
-       location /media/ {
-           proxy_pass http://127.0.0.1:8021;
-       }
-
-       location / {
-           proxy_pass http://127.0.0.1:8020;
-           proxy_set_header Host $host;
-           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-           proxy_set_header X-Forwarded-Proto $scheme;
-       }
-   }
-   ```
-
-   `sudo nginx -t`, `sudo systemctl reload nginx` y `sudo certbot --nginx -d citas.tu-zona`.
-7. **HTTPS:** activa en el `.env` `SECURE_SSL_REDIRECT`, `SECURE_HSTS_SECONDS`, `SESSION_COOKIE_SECURE` y `CSRF_COOKIE_SECURE`, aplica con `docker compose up -d` y revisa con `docker compose exec web python manage.py check --deploy` (solo deben quedar W005 y W021).
-
-Cada actualización: pruebas, commit y push en tu computadora; sincroniza por SFTP; en el servidor, `docker compose up -d --build` y `migrate`.
-
-## Antes de exponer
-
-- Comprueba que el último commit tiene la palomita verde de GitHub Actions.
-- Revisa todo en el sitio publicado, con un usuario de cada rol y datos de ejemplo con imágenes.
-- Repasa la rúbrica del proyecto.
+En OCI configura `DEBUG=False`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, cookies seguras, HTTPS, HSTS, SMTP y `ADMINS` en `.env`. Usa [el sitio publicado](https://obfinder.22130593.fs2.jcarlos19.com/) para demostrar el candado HTTPS, un 404 entre organizaciones, un 403 con rol insuficiente, un reclamo con evidencia y la confirmación del pago por webhook.

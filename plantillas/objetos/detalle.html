@@ -1,173 +1,139 @@
 {% extends "_base.html" %}
 
-{% block titulo %}{{ objeto.titulo }} · {{ organizacion.nombre }}{% endblock titulo %}
+{% block titulo %}{{ objeto.titulo }}{% endblock %}
 
 {% block contenido %}
-<div class="container py-4">
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-    <a href="{% url 'objetos:lista' slug=organizacion.slug %}" class="btn btn-sm btn-outline-secondary">
-      ← Volver al listado
-    </a>
+<div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+  <a class="btn btn-outline-secondary" href="{% url 'objetos:lista' slug=organizacion.slug %}">← Volver a objetos</a>
+  {% if puede_registrar %}
     <div class="d-flex gap-2">
-      <a href="{% url 'objetos:editar' slug=organizacion.slug uuid=objeto.uuid %}" class="btn btn-sm btn-outline-secondary">Editar</a>
-      <a href="{% url 'objetos:eliminar' slug=organizacion.slug uuid=objeto.uuid %}" class="btn btn-sm btn-outline-danger">Borrar</a>
+      <a class="btn btn-outline-secondary" href="{% url 'objetos:editar' slug=organizacion.slug uuid=objeto.uuid %}">Editar</a>
+      <a class="btn btn-outline-danger" href="{% url 'objetos:eliminar' slug=organizacion.slug uuid=objeto.uuid %}">Borrar</a>
     </div>
-  </div>
+  {% endif %}
+</div>
 
-  <div class="card mb-4">
-    <div class="card-body">
-      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-        <div>
-          <h1 class="h4 mb-1">{{ objeto.titulo }}</h1>
-          <p class="text-muted mb-2">
-            Estado: <strong>{{ objeto.get_estado_display }}</strong> ·
-            Categoría: {{ objeto.get_categoria_display }} ·
-            Color:
-            <span class="d-inline-flex align-items-center gap-1 align-middle">
-              <span style="display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid #cbd5e1;background-color:{{ objeto.color_hex }};"></span>
-              <span>{{ objeto.color_display }}</span>
-            </span> ·
-            Lugar: {{ objeto.lugar_hallazgo }}
-          </p>
-        </div>
-        {% if objeto.es_de_valor %}
-          <span class="badge bg-warning text-dark">Requiere identificación para reclamar</span>
-        {% endif %}
-      </div>
-
-      {% if objeto.descripcion %}
-        <p class="mb-2">{{ objeto.descripcion }}</p>
-      {% endif %}
-
-      {% if objeto.etiquetas.all %}
-        <div class="d-flex flex-wrap gap-1 mt-2">
-          {% for etq in objeto.etiquetas.all %}
-            <span class="badge rounded-pill text-bg-light border">{{ etq.nombre }}</span>
+<div class="card mb-4">
+  <div class="row g-0">
+    {% if objeto.foto %}
+      <div class="col-md-5"><img class="detail-photo" src="{% url 'objetos:foto' slug=organizacion.slug uuid=objeto.uuid tamano='original' %}" alt="{{ objeto.titulo }}"></div>
+    {% endif %}
+    <div class="col">
+      <div class="card-body">
+        <span class="badge rounded-pill bg-secondary mb-2">{{ objeto.get_estado_display }}</span>
+        <h1 class="h2">{{ objeto.titulo }}</h1>
+        <p class="text-muted">{{ organizacion.nombre }} · {{ objeto.get_categoria_display }} · {{ objeto.color_display }}</p>
+        <p>Hallado en {{ objeto.lugar_hallazgo }} el {{ objeto.fecha_hallazgo|date:"j M Y" }}.</p>
+        {% if objeto.descripcion %}<p>{{ objeto.descripcion }}</p>{% endif %}
+        <div class="d-flex flex-wrap gap-2">
+          {% for etiqueta in objeto.etiquetas.all %}
+            <span class="object-tag">#{{ etiqueta.nombre }}</span>
           {% endfor %}
         </div>
-      {% endif %}
+      </div>
     </div>
-  </div>
-
-  <div class="card mb-4">
-    <div class="card-header">Reclamos registrados</div>
-    <ul class="list-group list-group-flush">
-      {% for reclamo in objeto.reclamos.all %}
-        <li class="list-group-item">
-          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
-            <div>
-              <strong>{{ reclamo.solicitante }}</strong>
-              <span class="badge bg-secondary ms-1">{{ reclamo.get_estado_display }}</span>
-            </div>
-            <small class="text-muted">{{ reclamo.creado_en }}</small>
-          </div>
-          <p class="mb-2">{{ reclamo.respuestas_dadas }}</p>
-
-          {% if reclamo.estado == "pendiente" %}
-            <form method="post" action="{% url 'objetos:aprobar_reclamo' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}" class="d-flex flex-wrap gap-2 mb-2">
-              {% csrf_token %}
-              <input type="text" name="comentario" class="form-control form-control-sm" style="max-width:320px;" placeholder="Comentario de aprobación" value="Reclamo aprobado.">
-              <button type="submit" class="btn btn-sm btn-success">Aprobar reclamo</button>
-            </form>
-          {% endif %}
-
-          {% if reclamo.estado == "aprobado" %}
-            <div class="border rounded p-3 bg-light mb-2">
-              <div class="fw-semibold small mb-2">Pago de envío a domicilio (opcional)</div>
-              {% if reclamo.solicitud_envio_pago %}
-                <p class="small mb-2">
-                  Estado pago: <strong>{{ reclamo.solicitud_envio_pago.get_estado_display }}</strong> ·
-                  Monto: ${{ reclamo.solicitud_envio_pago.monto_mxn }} MXN ·
-                  Dirección: {{ reclamo.solicitud_envio_pago.direccion_envio }}
-                </p>
-              {% endif %}
-
-              <form method="post" class="row g-2 align-items-end">
-                {% csrf_token %}
-                <div class="col-12 col-md-6">
-                  <label class="form-label form-label-sm mb-1">Dirección de envío</label>
-                  <input type="text" name="direccion_envio" class="form-control form-control-sm"
-                         value="{{ reclamo.solicitud_envio_pago.direccion_envio|default:'' }}"
-                         placeholder="Calle, número, colonia, ciudad" required>
-                </div>
-                <div class="col-12 col-md-6 d-flex flex-wrap gap-2">
-                  <button type="submit"
-                          formaction="{% url 'objetos:pagar_envio' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}"
-                          class="btn btn-sm btn-primary">
-                    Pagar con Stripe
-                  </button>
-                  <button type="submit"
-                          formaction="{% url 'objetos:simular_pago_envio' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}"
-                          class="btn btn-sm btn-outline-success">
-                    Simular pago
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            <form method="post" action="{% url 'objetos:registrar_entrega' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}" class="border rounded p-3">
-              {% csrf_token %}
-              <div class="fw-semibold small mb-2">Registrar entrega</div>
-              <div class="form-check mb-2">
-                <input class="form-check-input" type="checkbox" name="con_envio" id="con_envio_{{ reclamo.id }}"
-                       {% if reclamo.solicitud_envio_pago and reclamo.solicitud_envio_pago.estado == "pagado" %}checked{% endif %}>
-                <label class="form-check-label small" for="con_envio_{{ reclamo.id }}">Entrega con envío a domicilio</label>
-              </div>
-              <div class="mb-2">
-                <input type="text" name="direccion_envio" class="form-control form-control-sm"
-                       value="{{ reclamo.solicitud_envio_pago.direccion_envio|default:'' }}"
-                       placeholder="Dirección de envío (si aplica)">
-              </div>
-              <div class="form-check mb-2">
-                <input class="form-check-input" type="checkbox" name="envio_pagado" id="envio_pagado_{{ reclamo.id }}"
-                       {% if reclamo.solicitud_envio_pago and reclamo.solicitud_envio_pago.estado == "pagado" %}checked{% endif %}>
-                <label class="form-check-label small" for="envio_pagado_{{ reclamo.id }}">Envío pagado</label>
-              </div>
-              <button type="submit" class="btn btn-sm btn-dark">Marcar como entregado</button>
-            </form>
-          {% endif %}
-        </li>
-      {% empty %}
-        <li class="list-group-item text-muted">Aún no hay reclamos para este objeto.</li>
-      {% endfor %}
-    </ul>
-  </div>
-
-  <div class="card mb-4">
-    <div class="card-header">Reclamar objeto</div>
-    <div class="card-body">
-      <form method="post" enctype="multipart/form-data" action="{% url 'objetos:reclamar' slug=organizacion.slug uuid=objeto.uuid %}">
-        {% csrf_token %}
-        <div class="mb-3">
-          <label class="form-label">Respuestas de verificación</label>
-          <textarea name="respuestas_dadas" rows="3" class="form-control" required></textarea>
-        </div>
-        {% if objeto.es_de_valor %}
-          <div class="mb-3">
-            <label class="form-label">Identificación oficial (obligatoria en objetos de valor)</label>
-            <input type="file" name="identificacion" class="form-control" required>
-          </div>
-        {% endif %}
-        <button type="submit" class="btn btn-primary">Enviar reclamo</button>
-      </form>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-header">Historial de estados</div>
-    <ul class="list-group list-group-flush">
-      {% for item in objeto.historial.all %}
-        <li class="list-group-item">
-          <strong>{{ item.estado_anterior|default:"—" }} → {{ item.estado_nuevo }}</strong>
-          <div class="small text-muted">
-            {{ item.comentario }} · {{ item.cambiado_en }}
-            {% if item.cambiado_por %} · por {{ item.cambiado_por }}{% endif %}
-          </div>
-        </li>
-      {% empty %}
-        <li class="list-group-item text-muted">Sin movimientos en el historial aún.</li>
-      {% endfor %}
-    </ul>
   </div>
 </div>
-{% endblock contenido %}
+
+{% if objeto.estado == "recibido" or objeto.estado == "en_revision" %}
+  <section class="card mb-4">
+    <div class="card-body">
+      <h2 class="h5">Reclamar objeto</h2>
+      <form method="post" enctype="multipart/form-data" data-upload-form action="{% url 'objetos:reclamar' slug=organizacion.slug uuid=objeto.uuid %}">
+        {% csrf_token %}
+        <label class="form-label" for="detalles">Detalles para verificar que es tuyo</label>
+        <textarea class="form-control mb-3" id="detalles" name="respuestas_dadas" rows="3" minlength="10" maxlength="2000" required placeholder="Describe alguna marca, dónde lo perdiste o algo que solo tú sepas."></textarea>
+        <label class="form-label" for="evidencia">Foto o recibo de compra (opcional)</label>
+        <input class="form-control mb-2" type="file" id="evidencia" name="evidencia" accept=".jpg,.jpeg,.png,.webp,.pdf" aria-describedby="adjuntos-info">
+        {% if objeto.es_de_valor %}
+          <label class="form-label" for="identificacion">Identificación oficial</label>
+          <input class="form-control mb-2" type="file" id="identificacion" name="identificacion" accept=".jpg,.jpeg,.png,.webp,.pdf" aria-describedby="adjuntos-info" required>
+        {% endif %}
+        <p class="small text-muted" id="adjuntos-info">JPG, PNG, WEBP o PDF de hasta 5 MB por archivo. Los archivos solo están disponibles para ti y para quienes revisan el reclamo.</p>
+        <p role="status" data-upload-status></p>
+        <button class="btn btn-primary" type="submit">Enviar reclamo</button>
+      </form>
+    </div>
+  </section>
+{% endif %}
+
+<section class="card mb-4">
+  <div class="card-header">{% if puede_gestionar %}Reclamos registrados{% else %}Mis reclamos{% endif %}</div>
+  <ul class="list-group list-group-flush">
+    {% for reclamo in objeto.reclamos_visibles %}
+      <li class="list-group-item p-3">
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <strong>{{ reclamo.solicitante }} · {{ reclamo.get_estado_display }}</strong>
+          <small class="text-muted">{{ reclamo.creado_en }}</small>
+        </div>
+        {% if puede_gestionar or reclamo.solicitante_id == user.id %}
+        <p class="mt-2">{{ reclamo.respuestas_dadas }}</p>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          {% if reclamo.evidencia %}
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'objetos:adjunto_reclamo' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid tipo='evidencia' %}">Descargar evidencia</a>
+          {% endif %}
+          {% if reclamo.identificacion %}
+            <a class="btn btn-sm btn-outline-primary" href="{% url 'objetos:adjunto_reclamo' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid tipo='identificacion' %}">Descargar identificación</a>
+          {% endif %}
+        </div>
+        {% endif %}
+        {% if puede_gestionar and reclamo.estado == "pendiente" and objeto.estado != "donacion" %}
+          <form method="post" action="{% url 'objetos:aprobar_reclamo' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}" class="d-flex flex-wrap gap-2">
+            {% csrf_token %}
+            <input name="comentario" class="form-control w-auto" aria-label="Comentario de aprobación" value="Reclamo aprobado." required>
+            <button class="btn btn-sm btn-primary" type="submit">Aprobar reclamo</button>
+          </form>
+        {% endif %}
+
+        {% if reclamo.estado == "aprobado" %}
+          {% with pago=reclamo.solicitud_envio_pago %}
+            {% if pago %}
+              <p>Pago de envío <strong>{{ pago.get_estado_display }}</strong> · ${{ pago.monto_mxn }} MXN</p>
+              {% if pago.estado == "pendiente" %}
+                <p class="text-muted">Si elegiste OXXO, paga el cupón y espera la confirmación de Stripe.</p>
+              {% endif %}
+            {% elif request.GET.pago == "verificando" %}
+              <p class="text-muted">Estamos esperando la confirmación del pago.</p>
+            {% endif %}
+            {% if objeto.estado == "reclamo_aprobado" %}
+              {% if reclamo.solicitante_id == user.id and pago.estado != "pagado" %}
+                <form method="post" class="border rounded p-3 mb-3" action="{% url 'objetos:pagar_envio' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}">
+                  {% csrf_token %}
+                  <label class="form-label" for="direccion-{{ reclamo.pk }}">Dirección para el envío a domicilio</label>
+                  <input class="form-control mb-2" id="direccion-{{ reclamo.pk }}" name="direccion_envio" maxlength="255" value="{{ pago.direccion_envio|default:'' }}" required>
+                  <button class="btn btn-primary" type="submit">Abrir Stripe Checkout de prueba</button>
+                </form>
+              {% endif %}
+              {% if puede_registrar and reclamo.revisado_por_id != user.id %}
+                <form method="post" class="border rounded p-3" action="{% url 'objetos:registrar_entrega' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}">
+                  {% csrf_token %}
+                  {% if pago.estado == "pagado" %}
+                    <label class="d-block mb-2"><input type="checkbox" name="con_envio" checked> Entregar por envío a {{ pago.direccion_envio }}</label>
+                  {% endif %}
+                  <button class="btn btn-outline-primary" type="submit">Marcar como entregado</button>
+                </form>
+              {% endif %}
+            {% endif %}
+          {% endwith %}
+        {% endif %}
+      </li>
+    {% empty %}
+      <li class="list-group-item text-muted">Sin reclamos.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="card">
+  <div class="card-header">Historial de estados</div>
+  <ul class="list-group list-group-flush">
+    {% for item in objeto.historial.all %}
+      <li class="list-group-item">
+        <strong>{{ item.estado_anterior|default:"Inicio" }} → {{ item.estado_nuevo }}</strong>
+        <div class="small text-muted">{{ item.comentario }} · {{ item.cambiado_en }}</div>
+      </li>
+    {% empty %}
+      <li class="list-group-item text-muted">Sin cambios de estado.</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

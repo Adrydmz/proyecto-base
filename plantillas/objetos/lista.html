@@ -9,13 +9,13 @@
       <div>
         <h1 class="h3 mb-0">{{ organizacion.nombre|default:org_slug }}</h1>
         <small class="text-muted">
-          {% if organizacion %}{{ organizacion.get_tipo_display }} · {% endif %}/o/{{ org_slug }}/objetos/
+          {% if organizacion %}{{ organizacion.get_tipo_display }}{% endif %}
         </small>
       </div>
       {% if org_slug %}
         <div class="d-flex flex-wrap gap-2">
-          <a href="{% url 'objetos:crear' slug=org_slug %}" class="btn btn-primary">+ Registrar objeto</a>
-          <a href="{% url 'objetos:panel' slug=org_slug %}" class="btn btn-outline-secondary">Panel de gestión</a>
+          {% if puede_registrar %}<a href="{% url 'objetos:crear' slug=org_slug %}" class="btn btn-primary">+ Registrar objeto</a>{% endif %}
+          {% if puede_gestionar %}<a href="{% url 'objetos:panel' slug=org_slug %}" class="btn btn-outline-secondary">Panel de gestión</a>{% endif %}
         </div>
       {% endif %}
     </div>
@@ -60,8 +60,8 @@
       {% for objeto in objetos %}
         <div class="col-12 col-md-6 col-lg-4">
           <div class="card h-100">
-            {% if objeto.foto and not objeto.es_de_valor %}
-              <img src="{{ objeto.foto.url }}" class="card-img-top" alt="{{ objeto.titulo }}">
+            {% if objeto.foto or objeto.miniatura %}
+              <img src="{% url 'objetos:foto' slug=org_slug uuid=objeto.uuid tamano='miniatura' %}" class="card-img-top object-photo" alt="{{ objeto.titulo }}" loading="lazy">
             {% endif %}
             <div class="card-body d-flex flex-column">
               <div>
@@ -86,9 +86,13 @@
 
                 {% if objeto.etiquetas.all %}
                   <div class="d-flex flex-wrap gap-1 mb-2">
-                    {% for etq in objeto.etiquetas.all %}
-                      <span class="badge rounded-pill text-bg-light border">{{ etq.nombre }}</span>
+                    {% for etq in objeto.etiquetas.all|slice:":3" %}
+                      <span class="object-tag">#{{ etq.nombre }}</span>
                     {% endfor %}
+                    {% if objeto.etiquetas.all|length > 3 %}
+                      <button type="button" class="object-tag" data-bs-toggle="tooltip"
+                              title="{% for etq in objeto.etiquetas.all|slice:'3:' %}#{{ etq.nombre }}{% if not forloop.last %}, {% endif %}{% endfor %}">Más etiquetas</button>
+                    {% endif %}
                   </div>
                 {% endif %}
               </div>
@@ -97,12 +101,12 @@
                 <a href="{% url 'objetos:detalle' slug=org_slug uuid=objeto.uuid %}" class="btn btn-sm btn-primary">
                   Ver detalle
                 </a>
-                <a href="{% url 'objetos:editar' slug=org_slug uuid=objeto.uuid %}" class="btn btn-sm btn-outline-secondary">
+                {% if puede_registrar %}<a href="{% url 'objetos:editar' slug=org_slug uuid=objeto.uuid %}" class="btn btn-sm btn-outline-secondary">
                   Editar
                 </a>
                 <a href="{% url 'objetos:eliminar' slug=org_slug uuid=objeto.uuid %}" class="btn btn-sm btn-outline-danger">
                   Borrar
-                </a>
+                </a>{% endif %}
               </div>
             </div>
           </div>

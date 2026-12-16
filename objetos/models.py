@@ -7,21 +7,6 @@ from django.utils import timezone
 from organizaciones.models import Organizacion
 
 
-@property
-def color_hex(self):
-    from .forms import COLOR_HEX_MAP
-
-    return COLOR_HEX_MAP.get((self.color or "").strip().lower(), "#9ca3af")
-
-
-@property
-def color_display(self):
-    from .forms import COLOR_NOMBRE_MAP
-
-    clave = (self.color or "").strip().lower()
-    return COLOR_NOMBRE_MAP.get(clave, (self.color or "").capitalize())
-
-
 class EtiquetaObjeto(models.Model):
     nombre = models.CharField(max_length=50, unique=True)
 
@@ -108,14 +93,25 @@ class ObjetoEncontrado(models.Model):
     def es_de_valor(self):
         return self.categoria in self.CATEGORIAS_VALOR
 
+    @property
+    def color_hex(self):
+        from .forms import COLOR_HEX_MAP
+
+        return COLOR_HEX_MAP.get(self.color.strip().lower(), "#9ca3af")
+
+    @property
+    def color_display(self):
+        from .forms import COLOR_NOMBRE_MAP
+
+        return COLOR_NOMBRE_MAP.get(self.color.strip().lower(), self.color.capitalize())
+
     def sync_vencimiento_donacion(self, usuario=None):
         """Calcula al consultar si cumple 60 días sin reclamo aprobado y pasa a donación."""
-        tiene_aprobado = self.reclamos.filter(estado=Reclamo.Estado.APROBADO).exists()
         limite = timezone.now() - timedelta(days=60)
         if (
-            not tiene_aprobado
-            and self.estado in {self.Estado.RECIBIDO, self.Estado.EN_REVISION}
+            self.estado in {self.Estado.RECIBIDO, self.Estado.EN_REVISION}
             and self.fecha_hallazgo <= limite
+            and not self.reclamos.filter(estado=Reclamo.Estado.APROBADO).exists()
         ):
             estado_anterior = self.estado
             self.estado = self.Estado.DONACION
@@ -167,6 +163,7 @@ class Reclamo(models.Model):
     identificacion = models.FileField(
         upload_to="reclamos/identificaciones/", blank=True, null=True
     )
+    evidencia = models.FileField(upload_to="reclamos/evidencias/", blank=True)
     estado = models.CharField(
         max_length=15, choices=Estado.choices, default=Estado.PENDIENTE
     )

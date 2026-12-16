@@ -1,12 +1,13 @@
+from datetime import timedelta
+
 import json
 import stripe
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.postgres.lookups import Unaccent
 from django.core.exceptions import ValidationError
-from django.db.models import Count, F, Q
-from django.db.models.functions import TruncMonth
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.db import transaction
+from django.db.models import F, Prefetch, Q
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone
@@ -24,7 +25,7 @@ from django.views.generic import (
 
 from organizaciones.models import Membresia
 from .cache_utils import obtener_resumen_organizacion
-from .forms import ObjetoEncontradoForm
+from .forms import ObjetoEncontradoForm, ReclamoForm
 from .mixins import OrganizacionRequeridaMixin
 from .models import (
     EtiquetaObjeto,
@@ -39,7 +40,6 @@ from .pagos import (
 )
 from .services import (
     aprobar_reclamo,
-    calcular_tarifa_envio,
     crear_reclamo,
     registrar_entrega,
 )
@@ -57,7 +57,11 @@ class ListaObjetosOrganizacionView(OrganizacionRequeridaMixin, ListView):
             .select_related("organizacion", "registrado_por")
             .prefetch_related("etiquetas")
         )
-        for obj in qs:
+        vencidos = qs.filter(
+            estado__in=[ObjetoEncontrado.Estado.RECIBIDO, ObjetoEncontrado.Estado.EN_REVISION],
+            fecha_hallazgo__lte=timezone.now() - timedelta(days=60),
+        ).prefetch_related(None)
+        for obj in vencidos:
             obj.sync_vencimiento_donacion(
                 usuario=(
                     self.request.user if self.request.user.is_authenticated else None
@@ -91,7 +95,7 @@ class ListaObjetosOrganizacionView(OrganizacionRequeridaMixin, ListView):
         if estado:
             qs = qs.filter(estado=estado)
         if etiqueta:
-            qs = qs.filter(etiquetas__id=etiqueta)
+            qs = qs.filter(etiquetas__id=int(etiqueta)) if etiqueta.isdecimal() and len(etiqueta) <= 18 else qs.none()
 
         return qs.distinct()
 
@@ -125,11 +129,18 @@ class DetalleObjetoOrganizacionView(OrganizacionRequeridaMixin, DetailView):
     slug_field = "uuid"
 
     def get_queryset(self):
+        reclamos = Reclamo.objects.select_related("solicitante", "solicitud_envio_pago")
+        if not self.tiene_rol(self.roles_gestion):
+            visibles = Q(solicitante=self.request.user)
+            if self.tiene_rol(self.roles_registro):
+                visibles |= Q(estado=Reclamo.Estado.APROBADO)
+            reclamos = reclamos.filter(visibles)
         return (
             ObjetoEncontrado.objects.filter(organizacion=self.organizacion)
             .select_related("organizacion", "registrado_por")
             .prefetch_related(
-                "preguntas", "historial__cambiado_por", "reclamos__solicitante"
+                "etiquetas", "historial__cambiado_por",
+                Prefetch("reclamos", queryset=reclamos, to_attr="reclamos_visibles"),
             )
         )
 
@@ -141,22 +152,35 @@ class DetalleObjetoOrganizacionView(OrganizacionRequeridaMixin, DetailView):
         return objeto
 
 
-class CrearReclamoView(LoginRequiredMixin, OrganizacionRequeridaMixin, View):
+class FotoObjetoView(OrganizacionRequeridaMixin, View):
+    def get(self, request, slug, uuid, tamano):
+        objeto = get_object_or_404(ObjetoEncontrado, organizacion=self.organizacion, uuid=uuid)
+        foto = (objeto.miniatura or objeto.foto) if tamano == "miniatura" else objeto.foto
+        if not foto or tamano not in {"miniatura", "original"}:
+            raise Http404
+        try:
+            respuesta = FileResponse(foto.open("rb"))
+        except FileNotFoundError as exc:
+            raise Http404 from exc
+        respuesta["Cache-Control"] = "private, no-store"
+        return respuesta
+
+
+class CrearReclamoView(OrganizacionRequeridaMixin, View):
     def post(self, request, slug, uuid):
         objeto = get_object_or_404(
             ObjetoEncontrado,
             organizacion=self.organizacion,
             uuid=uuid,
         )
-        respuestas = request.POST.get("respuestas_dadas", "")
-        identificacion = request.FILES.get("identificacion")
+        formulario = ReclamoForm(request.POST, request.FILES)
+        if not formulario.is_valid():
+            for errores in formulario.errors.values():
+                for error in errores:
+                    messages.error(request, error)
+            return redirect("objetos:detalle", slug=slug, uuid=uuid)
         try:
-            crear_reclamo(
-                objeto=objeto,
-                solicitante=request.user,
-                respuestas_dadas=respuestas,
-                identificacion=identificacion,
-            )
+            crear_reclamo(objeto=objeto, solicitante=request.user, **formulario.cleaned_data)
             messages.success(request, "Tu reclamo fue registrado correctamente.")
         except ValidationError as exc:
             messages.error(request, "; ".join(exc.messages))
@@ -166,7 +190,7 @@ class CrearReclamoView(LoginRequiredMixin, OrganizacionRequeridaMixin, View):
 
 
 class AprobarReclamoView(OrganizacionRequeridaMixin, View):
-    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+    roles_permitidos = OrganizacionRequeridaMixin.roles_gestion
 
     def post(self, request, slug, uuid, reclamo_uuid):
         objeto = get_object_or_404(
@@ -200,14 +224,16 @@ class RegistrarEntregaView(OrganizacionRequeridaMixin, View):
         reclamo = get_object_or_404(Reclamo, objeto=objeto, uuid=reclamo_uuid)
         con_envio = request.POST.get("con_envio") == "on"
         direccion = request.POST.get("direccion_envio", "")
-        envio_pagado = request.POST.get("envio_pagado") == "on"
+        pago = SolicitudEnvioPago.objects.filter(reclamo=reclamo, estado=SolicitudEnvioPago.EstadoPago.PAGADO).first()
+        if con_envio:
+            direccion = pago.direccion_envio if pago else ""
         try:
             registrar_entrega(
                 reclamo=reclamo,
                 entregado_por=request.user,
                 con_envio=con_envio,
                 direccion_envio=direccion,
-                envio_pagado=envio_pagado,
+                envio_pagado=bool(pago),
             )
             messages.success(request, "Entrega registrada.")
         except ValidationError as exc:
@@ -217,79 +243,13 @@ class RegistrarEntregaView(OrganizacionRequeridaMixin, View):
         )
 
 
-class PanelOrganizacionView(OrganizacionRequeridaMixin, TemplateView):
-    template_name = "objetos/panel.html"
-    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        base_qs = ObjetoEncontrado.objects.filter(organizacion=self.organizacion)
-
-        resumen_general = base_qs.aggregate(
-            total_recibidos=Count("id"),
-            total_entregados=Count(
-                "id", filter=Q(estado=ObjetoEncontrado.Estado.ENTREGADO)
-            ),
-            total_donacion=Count(
-                "id", filter=Q(estado=ObjetoEncontrado.Estado.DONACION)
-            ),
-            total_sin_reclamar=Count(
-                "id",
-                filter=Q(
-                    estado__in=[
-                        ObjetoEncontrado.Estado.RECIBIDO,
-                        ObjetoEncontrado.Estado.EN_REVISION,
-                    ]
-                ),
-            ),
-        )
-
-        por_categoria = (
-            base_qs.values("categoria")
-            .annotate(
-                total=Count("id"),
-                entregados=Count(
-                    "id", filter=Q(estado=ObjetoEncontrado.Estado.ENTREGADO)
-                ),
-                sin_reclamar=Count(
-                    "id",
-                    filter=Q(
-                        estado__in=[
-                            ObjetoEncontrado.Estado.RECIBIDO,
-                            ObjetoEncontrado.Estado.EN_REVISION,
-                        ]
-                    ),
-                ),
-            )
-            .order_by("categoria")
-        )
-
-        por_mes = (
-            base_qs.annotate(periodo=TruncMonth("fecha_hallazgo"))
-            .values("periodo")
-            .annotate(
-                total=Count("id"),
-                entregados=Count(
-                    "id", filter=Q(estado=ObjetoEncontrado.Estado.ENTREGADO)
-                ),
-                donacion=Count("id", filter=Q(estado=ObjetoEncontrado.Estado.DONACION)),
-            )
-            .order_by("-periodo")
-        )
-
-        context["resumen_general"] = resumen_general
-        context["por_categoria"] = por_categoria
-        context["por_mes"] = por_mes
-        return context
-
-
 @method_decorator(csrf_exempt, name="dispatch")
 class WebhookStripeView(View):
     def post(self, request):
         sig_header = request.META.get("HTTP_STRIPE_SIGNATURE", "")
         try:
             evento = construir_y_validar_evento_webhook(request.body, sig_header)
-        except (ValueError, stripe.error.SignatureVerificationError):
+        except (ValueError, stripe.SignatureVerificationError):
             return HttpResponseBadRequest("Firma o payload de webhook inválido.")
 
         if isinstance(evento, str):
@@ -301,7 +261,7 @@ class WebhookStripeView(View):
 
 class PanelOrganizacionView(OrganizacionRequeridaMixin, TemplateView):
     template_name = "objetos/panel.html"
-    roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+    roles_permitidos = OrganizacionRequeridaMixin.roles_gestion
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -309,6 +269,7 @@ class PanelOrganizacionView(OrganizacionRequeridaMixin, TemplateView):
         context["resumen_general"] = resumen["resumen_general"]
         context["por_categoria"] = resumen["por_categoria"]
         context["por_mes"] = resumen["por_mes"]
+        context["maximo_mensual"] = max((fila["total"] for fila in resumen["por_mes"][:6]), default=1)
         return context
 
 
@@ -318,6 +279,7 @@ class CrearObjetoOrganizacionView(OrganizacionRequeridaMixin, CreateView):
     template_name = "objetos/crear.html"
     roles_permitidos = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
 
+    @transaction.atomic
     def form_valid(self, form):
         objeto = form.save(commit=False)
         objeto.organizacion = self.organizacion
@@ -332,74 +294,44 @@ class CrearObjetoOrganizacionView(OrganizacionRequeridaMixin, CreateView):
         )
 
 
-class PagarEnvioView(LoginRequiredMixin, OrganizacionRequeridaMixin, View):
-    def post(self, request, slug, uuid, reclamo_uuid):
-        objeto = get_object_or_404(
-            ObjetoEncontrado, organizacion=self.organizacion, uuid=uuid
+class AdjuntoReclamoView(OrganizacionRequeridaMixin, View):
+    def get(self, request, slug, uuid, reclamo_uuid, tipo):
+        reclamo = get_object_or_404(
+            Reclamo, objeto__organizacion=self.organizacion, objeto__uuid=uuid, uuid=reclamo_uuid
         )
-        reclamo = get_object_or_404(Reclamo, objeto=objeto, uuid=reclamo_uuid)
-        direccion = request.POST.get("direccion_envio", "").strip()
-        success_url = request.build_absolute_uri(
-            reverse(
-                "objetos:detalle",
-                kwargs={"slug": self.organizacion.slug, "uuid": objeto.uuid},
-            )
-        )
-        cancel_url = success_url
+        if reclamo.solicitante_id != request.user.pk and not self.tiene_rol(self.roles_gestion):
+            raise Http404
+        adjunto = {"evidencia": reclamo.evidencia, "identificacion": reclamo.identificacion}.get(tipo)
+        if not adjunto:
+            raise Http404
         try:
-            sesion = crear_sesion_checkout_envio(
-                reclamo=reclamo,
-                direccion_envio=direccion,
-                success_url=success_url,
-                cancel_url=cancel_url,
-            )
-            url_checkout = (
-                sesion.get("url")
-                if isinstance(sesion, dict)
-                else getattr(sesion, "url", None)
-            )
-            if url_checkout:
-                return redirect(url_checkout)
-            messages.info(request, "Sesión de pago creada en Stripe.")
-        except Exception as exc:
-            messages.error(request, str(exc))
-        return redirect(
-            "objetos:detalle", slug=self.organizacion.slug, uuid=objeto.uuid
-        )
+            respuesta = FileResponse(adjunto.open("rb"), as_attachment=True, content_type="application/octet-stream")
+        except FileNotFoundError as exc:
+            raise Http404 from exc
+        respuesta["Cache-Control"] = "private, no-store"
+        return respuesta
 
 
-class SimularPagoEnvioView(LoginRequiredMixin, OrganizacionRequeridaMixin, View):
+class PagarEnvioView(OrganizacionRequeridaMixin, View):
     def post(self, request, slug, uuid, reclamo_uuid):
-        objeto = get_object_or_404(
-            ObjetoEncontrado, organizacion=self.organizacion, uuid=uuid
+        reclamo = get_object_or_404(
+            Reclamo, objeto__organizacion=self.organizacion, objeto__uuid=uuid,
+            uuid=reclamo_uuid, solicitante=request.user,
         )
-        reclamo = get_object_or_404(Reclamo, objeto=objeto, uuid=reclamo_uuid)
-        direccion = request.POST.get("direccion_envio", "").strip()
-        if not direccion:
-            messages.error(
-                request, "Ingresa una dirección de envío para simular el pago."
+        url = reverse("objetos:detalle", kwargs={"slug": slug, "uuid": uuid})
+        try:
+            _, sesion = crear_sesion_checkout_envio(
+                reclamo=reclamo,
+                direccion_envio=request.POST.get("direccion_envio", ""),
+                success_url=request.build_absolute_uri(f"{url}?pago=verificando"),
+                cancel_url=request.build_absolute_uri(url),
             )
-            return redirect(
-                "objetos:detalle", slug=self.organizacion.slug, uuid=objeto.uuid
-            )
-
-        monto = calcular_tarifa_envio(objeto)
-        solicitud, _ = SolicitudEnvioPago.objects.update_or_create(
-            reclamo=reclamo,
-            defaults={
-                "direccion_envio": direccion,
-                "monto_mxn": monto,
-                "estado": SolicitudEnvioPago.EstadoPago.PAGADO,
-                "pagado_en": timezone.now(),
-            },
-        )
-        messages.success(
-            request,
-            f"Pago simulado aprobado (${solicitud.monto_mxn} MXN). Ya puedes registrar la entrega con envío pagado.",
-        )
-        return redirect(
-            "objetos:detalle", slug=self.organizacion.slug, uuid=objeto.uuid
-        )
+            return redirect(sesion["url"])
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
+        except stripe.StripeError:
+            messages.error(request, "Stripe no pudo abrir el pago. Revisa la configuración de prueba o intenta de nuevo.")
+        return redirect(url)
 
 
 class EditarObjetoOrganizacionView(OrganizacionRequeridaMixin, UpdateView):

@@ -10,7 +10,7 @@
       <div class="col-md-8 col-lg-7">
         <div class="d-flex justify-content-between align-items-center mb-4">
           <div>
-            <h1 class="h3 mb-0">Registrar objeto encontrado</h1>
+            <h1 class="h3 mb-0">{% if object %}Editar objeto{% else %}Registrar objeto encontrado{% endif %}</h1>
             <small class="text-muted">{{ organizacion.nombre|default:org_slug }}</small>
           </div>
           <a href="{% url 'objetos:lista' slug=org_slug %}" class="btn btn-outline-secondary btn-sm">
@@ -18,9 +18,14 @@
           </a>
         </div>
 
-        <form method="post" enctype="multipart/form-data">
+        <form method="post" enctype="multipart/form-data" class="card card-body" data-upload-form>
           {% csrf_token %}
           {{ form|crispy }}
+          <div class="mb-3" data-image-preview hidden>
+            <img class="upload-preview" alt="Vista previa del objeto">
+            <small class="d-block text-muted mt-2" data-file-name></small>
+          </div>
+          <p class="text-muted" role="status" data-upload-status></p>
 
           <div class="d-flex align-items-center gap-2 mb-3">
             <span id="preview-color-box" style="display:inline-block;width:18px;height:18px;border-radius:4px;border:1px solid #cbd5e1;background-color:#e5e7eb;"></span>

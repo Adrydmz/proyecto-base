@@ -1,5 +1,6 @@
 from pathlib import Path
 from django.core.exceptions import ValidationError
+from PIL import Image
 
 MAX_TAMANO_BYTES = 5 * 1024 * 1024  # 5 MB
 EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".webp"}
@@ -22,3 +23,16 @@ def validar_archivo_identificacion(archivo):
         raise ValidationError(
             "Formato de identificación no permitido (usa JPG, PNG, WEBP o PDF)."
         )
+    try:
+        if ext == ".pdf":
+            if archivo.read(5) != b"%PDF-":
+                raise ValidationError("El archivo no contiene un documento PDF válido.")
+        else:
+            imagen = Image.open(archivo)
+            if imagen.format not in {"JPEG", "PNG", "WEBP"}:
+                raise ValidationError("El archivo no contiene una imagen admitida.")
+            imagen.verify()
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValidationError("La imagen es inválida o demasiado grande.") from exc
+    finally:
+        archivo.seek(0)

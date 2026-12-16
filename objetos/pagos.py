@@ -5,14 +5,14 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import EventoWebhookStripe, Reclamo, SolicitudEnvioPago
+from .models import EventoWebhookStripe, ObjetoEncontrado, Reclamo, SolicitudEnvioPago
 from .services import calcular_tarifa_envio
 
 
-def _configurar_stripe():
+def configurar_stripe_pruebas():
     secret_key = getattr(settings, "STRIPE_SECRET_KEY", "") or ""
-    if not secret_key:
-        raise ValidationError("Falta configurar STRIPE_SECRET_KEY en el entorno.")
+    if not secret_key.startswith(("sk_test_", "rk_test_")):
+        raise ValidationError("Configura una clave de prueba de Stripe para abrir Checkout.")
     stripe.api_key = secret_key
 
 
@@ -29,7 +29,11 @@ def _descripcion_envio(objeto) -> str:
 def crear_sesion_checkout_envio(
     reclamo: Reclamo, direccion_envio: str, success_url: str, cancel_url: str
 ):
-    if reclamo.estado != Reclamo.Estado.APROBADO:
+    reclamo = Reclamo.objects.select_for_update().select_related("objeto").get(pk=reclamo.pk)
+    if (
+        reclamo.estado != Reclamo.Estado.APROBADO
+        or reclamo.objeto.estado != ObjetoEncontrado.Estado.RECLAMO_APROBADO
+    ):
         raise ValidationError(
             "Solo se puede generar pago de envío para un reclamo aprobado."
         )
@@ -41,6 +45,17 @@ def crear_sesion_checkout_envio(
     direccion_limpia = (direccion_envio or "").strip()
     if not direccion_limpia:
         raise ValidationError("Debes indicar una dirección de envío.")
+    if len(direccion_limpia) > 255:
+        raise ValidationError("La dirección puede tener hasta 255 caracteres.")
+    configurar_stripe_pruebas()
+    if existente and existente.estado == SolicitudEnvioPago.EstadoPago.PENDIENTE and existente.stripe_session_id:
+        sesion = stripe.checkout.Session.retrieve(existente.stripe_session_id)
+        if sesion["status"] == "open":
+            if direccion_limpia != existente.direccion_envio:
+                raise ValidationError("Ya existe un pago iniciado con otra dirección.")
+            return existente, sesion
+        if sesion["status"] == "complete":
+            raise ValidationError("El pago está pendiente de confirmación. Si elegiste OXXO, paga el cupón para completar el envío.")
 
     tarifa_raw = calcular_tarifa_envio(reclamo.objeto)
     monto_mxn = (
@@ -59,11 +74,9 @@ def crear_sesion_checkout_envio(
         },
     )
 
-    _configurar_stripe()
     sesion = stripe.checkout.Session.create(
         mode="payment",
         payment_method_types=["card", "oxxo"],
-        currency="mxn",
         line_items=[
             {
                 "price_data": {
@@ -109,7 +122,7 @@ def procesar_evento_stripe(evento: dict) -> bool:
     """Devuelve True si el evento se procesó ahora; False si ya existía (idempotente)."""
     event_id = evento.get("id") or ""
     tipo = evento.get("type") or ""
-    if not event_id:
+    if not event_id or evento.get("livemode"):
         return False
 
     _, creado = EventoWebhookStripe.objects.get_or_create(
@@ -121,11 +134,16 @@ def procesar_evento_stripe(evento: dict) -> bool:
 
     data = evento.get("data") or {}
     data_obj = data.get("object") or {}
+    from organizaciones.pagos import actualizar_plan_stripe
+
+    actualizar_plan_stripe(tipo, data_obj)
     session_id = data_obj.get("id") or ""
+    if not session_id:
+        return True
     raw_pi = data_obj.get("payment_intent")
     payment_intent = raw_pi.get("id") if isinstance(raw_pi, dict) else (raw_pi or "")
 
-    if tipo in {
+    if data_obj.get("payment_status") == "paid" and tipo in {
         "checkout.session.completed",
         "checkout.session.async_payment_succeeded",
     }:

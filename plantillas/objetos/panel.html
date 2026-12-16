@@ -19,7 +19,7 @@
 
     <div class="row g-3 mb-4">
       <div class="col-6 col-md-3">
-        <div class="card h-100">
+        <div class="card metric h-100">
           <div class="card-body">
             <div class="text-muted small">Total recibidos</div>
             <div class="h3 mb-0">{{ resumen_general.total_recibidos|default:0 }}</div>
@@ -52,6 +52,20 @@
       </div>
     </div>
 
+    <section class="card mb-4" aria-labelledby="grafica">
+      <div class="card-body">
+        <h2 class="h5 mb-3" id="grafica">Objetos por mes de hallazgo</h2>
+        {% for fila in por_mes|slice:":6" %}
+          <div class="chart-row">
+            <span>{{ fila.periodo|date:"M Y" }}</span>
+            <meter min="0" max="{{ maximo_mensual }}" value="{{ fila.total }}" aria-label="Objetos en {{ fila.periodo|date:'M Y' }}">{{ fila.total }}</meter>
+            <strong>{{ fila.total }}</strong>
+          </div>
+        {% empty %}
+          <p class="text-muted mb-0">Registra un objeto para ver la actividad mensual.</p>
+        {% endfor %}
+      </div>
+    </section>
     <div class="row g-4">
       <div class="col-12 col-lg-6">
         <div class="card h-100">

@@ -96,7 +96,9 @@ def crear_reclamo(
     solicitante,
     respuestas_dadas: str,
     identificacion=None,
+    evidencia=None,
 ) -> Reclamo:
+    objeto = ObjetoEncontrado.objects.select_for_update().get(pk=objeto.pk)
     objeto.sync_vencimiento_donacion(usuario=solicitante)
 
     if objeto.estado == ObjetoEncontrado.Estado.DONACION:
@@ -119,19 +121,31 @@ def crear_reclamo(
             "Los objetos de valor requieren subir una identificación para reclamar."
         )
 
-    return Reclamo.objects.create(
+    if objeto.reclamos.filter(solicitante=solicitante, estado=Reclamo.Estado.PENDIENTE).exists():
+        raise ValidationError("Ya tienes un reclamo pendiente para este objeto.")
+
+    reclamo = Reclamo.objects.create(
         objeto=objeto,
         solicitante=solicitante,
         respuestas_dadas=respuestas_dadas.strip(),
         identificacion=identificacion,
+        evidencia=evidencia or "",
     )
+    if objeto.estado == ObjetoEncontrado.Estado.RECIBIDO:
+        cambiar_estado_objeto(
+            objeto, ObjetoEncontrado.Estado.EN_REVISION, solicitante, "Reclamo recibido."
+        )
+    return reclamo
 
 
 @transaction.atomic
 def aprobar_reclamo(
     reclamo: Reclamo, revisor, comentario: str = "Reclamo aprobado."
 ) -> Reclamo:
-    objeto = reclamo.objeto
+    objeto = ObjetoEncontrado.objects.select_for_update().get(pk=reclamo.objeto_id)
+    reclamo.refresh_from_db()
+    if reclamo.estado != Reclamo.Estado.PENDIENTE:
+        raise ValidationError("Solo se puede aprobar un reclamo pendiente.")
     objeto.sync_vencimiento_donacion(usuario=revisor)
 
     if objeto.estado == ObjetoEncontrado.Estado.DONACION:
@@ -168,10 +182,13 @@ def registrar_entrega(
     direccion_envio: str = "",
     envio_pagado: bool = False,
 ) -> EntregaObjeto:
+    reclamo = Reclamo.objects.select_for_update().select_related("objeto").get(pk=reclamo.pk)
     if reclamo.estado != Reclamo.Estado.APROBADO:
         raise ValidationError(
             "Solo se puede registrar entrega para un reclamo aprobado."
         )
+    if reclamo.objeto.estado != ObjetoEncontrado.Estado.RECLAMO_APROBADO:
+        raise ValidationError("El objeto ya no está pendiente de entrega.")
 
     if reclamo.revisado_por_id and reclamo.revisado_por_id == entregado_por.id:
         raise ValidationError(

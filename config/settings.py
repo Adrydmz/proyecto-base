@@ -136,7 +136,7 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
-MEDIA_URL = "media/"
+MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 TESTING = "test" in sys.argv
@@ -165,6 +165,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "cuentas.UsuarioPersonalizado"
 
 LOGIN_REDIRECT_URL = "inicio"
+LOGIN_URL = "account_login"
 LOGOUT_REDIRECT_URL = "inicio"
 
 # django-allauth
@@ -175,7 +176,7 @@ AUTHENTICATION_BACKENDS = [
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
 ACCOUNT_SESSION_REMEMBER = True
-ACCOUNT_EMAIL_SUBJECT_PREFIX = "[Mi proyecto] "
+ACCOUNT_EMAIL_SUBJECT_PREFIX = "[Obfinder] "
 ACCOUNT_EMAIL_VERIFICATION = "mandatory"
 ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = True
 ACCOUNT_EMAIL_NOTIFICATIONS = True
@@ -201,7 +202,7 @@ SOCIALACCOUNT_PROVIDERS = {
 # Correo
 EMAIL_BACKEND = env.str(
     "EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend"
-)
+) or "django.core.mail.backends.console.EmailBackend"
 EMAIL_HOST = env.str("EMAIL_HOST", default="")
 EMAIL_PORT = env.int("EMAIL_PORT", default=465)
 EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=True)
@@ -209,10 +210,10 @@ EMAIL_HOST_USER = env.str("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = env.str("EMAIL_HOST_PASSWORD", default="")
 EMAIL_TIMEOUT = 10
 DEFAULT_FROM_EMAIL = env.str(
-    "DEFAULT_FROM_EMAIL", default="Mi proyecto <no-responder@localhost>"
-)
+    "DEFAULT_FROM_EMAIL", default="Obfinder <no-responder@localhost>"
+) or "Obfinder <no-responder@localhost>"
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
-EMAIL_SUBJECT_PREFIX = "[Mi proyecto] "
+EMAIL_SUBJECT_PREFIX = "[Obfinder] "
 ADMINS = [("Administración", correo) for correo in env.list("ADMINS", default=[])]
 
 ADMIN_URL = env.str("ADMIN_URL", default="admin/")
@@ -228,3 +229,4 @@ MESSAGE_TAGS = {messages.ERROR: "danger"}
 STRIPE_SECRET_KEY = env.str("STRIPE_SECRET_KEY", default="")
 STRIPE_PUBLISHABLE_KEY = env.str("STRIPE_PUBLISHABLE_KEY", default="")
 STRIPE_WEBHOOK_SECRET = env.str("STRIPE_WEBHOOK_SECRET", default="")
+STRIPE_PRECIO_MENSUAL_ID = env.str("STRIPE_PRECIO_MENSUAL_ID", default="")

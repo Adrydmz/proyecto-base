@@ -28,9 +28,21 @@ class Organizacion(models.Model):
         related_name="organizaciones_creadas",
     )
     creada_en = models.DateTimeField(auto_now_add=True)
+    stripe_plan_checkout_id = models.CharField(max_length=255, blank=True)
+    stripe_plan_id = models.CharField(max_length=255, blank=True)
+    stripe_plan_estado = models.CharField(max_length=32, blank=True)
 
     class Meta:
         ordering = ["nombre"]
+        permissions = [
+            ("crear_organizacion_como_lider", "Puede crear organizaciones como líder"),
+        ]
+
+    @property
+    def plan_contratado(self):
+        return bool(self.stripe_plan_id) and self.stripe_plan_estado not in {
+            "canceled", "incomplete_expired",
+        }
 
     def __str__(self):
         return self.nombre

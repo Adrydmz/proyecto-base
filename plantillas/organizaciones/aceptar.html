@@ -1,0 +1,12 @@
+{% extends "_base.html" %}
+{% block titulo %}Aceptar invitación{% endblock %}
+{% block contenido %}
+<section class="card card-body auth-card mx-auto">
+  <h1 class="h3">Invitación a {{ invitacion.organizacion.nombre }}</h1>
+  <p>Tu rol será {{ invitacion.get_rol_display|lower }}. Usa la cuenta con el correo al que llegó la invitación.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="btn btn-primary" type="submit">Aceptar invitación</button>
+  </form>
+</section>
+{% endblock %}

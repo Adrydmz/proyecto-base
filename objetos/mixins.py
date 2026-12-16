@@ -1,5 +1,8 @@
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
+from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 
 from organizaciones.models import Membresia, Organizacion
 
@@ -7,33 +10,31 @@ from organizaciones.models import Membresia, Organizacion
 class OrganizacionRequeridaMixin:
     """Resuelve la organización activa por slug y valida membresía/rol."""
 
-    roles_permitidos = (
-        None  # None = cualquier miembro activo; tupla/set = roles permitidos
-    )
+    roles_permitidos = None
+    roles_gestion = (Membresia.Rol.ENCARGADO,)
+    roles_registro = (Membresia.Rol.PERSONAL, Membresia.Rol.ENCARGADO)
+
+    def tiene_rol(self, roles):
+        return self.request.user.is_superuser or (
+            self.membresia is not None and self.membresia.rol in roles
+        )
 
     def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect_to_login(request.get_full_path(), reverse("account_login"))
         self.organizacion = get_object_or_404(
             Organizacion,
             slug=kwargs["slug"],
             aprobada=True,
         )
-        self.membresia = None
+        self.membresia = Membresia.objects.filter(
+            organizacion=self.organizacion, usuario=request.user, activa=True
+        ).first()
 
-        if request.user.is_authenticated:
-            self.membresia = Membresia.objects.filter(
-                organizacion=self.organizacion,
-                usuario=request.user,
-                activa=True,
-            ).first()
-
-        if self.roles_permitidos is not None:
-            if not request.user.is_authenticated:
-                raise PermissionDenied("Debes iniciar sesión.")
-            if not request.user.is_superuser:
-                if self.membresia is None:
-                    raise PermissionDenied("No tienes permiso en esta organización.")
-                if self.membresia.rol not in self.roles_permitidos:
-                    raise PermissionDenied("Tu rol no permite realizar esta acción.")
+        if self.membresia is None and not request.user.is_superuser:
+            raise Http404
+        if self.roles_permitidos is not None and not self.tiene_rol(self.roles_permitidos):
+            raise PermissionDenied("Tu rol no permite realizar esta acción.")
 
         return super().dispatch(request, *args, **kwargs)
 
@@ -41,4 +42,6 @@ class OrganizacionRequeridaMixin:
         context = super().get_context_data(**kwargs)
         context.setdefault("organizacion", getattr(self, "organizacion", None))
         context.setdefault("membresia", getattr(self, "membresia", None))
+        context["puede_gestionar"] = self.tiene_rol(self.roles_gestion)
+        context["puede_registrar"] = self.tiene_rol(self.roles_registro)
         return context

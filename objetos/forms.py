@@ -1,6 +1,9 @@
 from django import forms
+from django.db import transaction
 
 from .models import EtiquetaObjeto, ObjetoEncontrado
+from .utils import generar_miniatura_imagen
+from .validators import validar_archivo_identificacion, validar_archivo_imagen
 
 COLORES_DISPONIBLES = [
     ("negro", "Negro", "#111827"),
@@ -37,6 +40,7 @@ class ColorSelectWidget(forms.Select):
 class ObjetoEncontradoForm(forms.ModelForm):
     nuevas_etiquetas = forms.CharField(
         required=False,
+        max_length=510,
         label="Nuevas etiquetas",
         help_text="Escribe etiquetas separadas por coma si aún no existen.",
         widget=forms.TextInput(
@@ -60,6 +64,7 @@ class ObjetoEncontradoForm(forms.ModelForm):
         ]
         widgets = {
             "color": ColorSelectWidget(),
+            "foto": forms.FileInput(attrs={"accept": ".jpg,.jpeg,.png,.webp"}),
             "descripcion": forms.Textarea(attrs={"rows": 3}),
             "fecha_hallazgo": forms.DateTimeInput(
                 attrs={"type": "datetime-local"},
@@ -79,14 +84,45 @@ class ObjetoEncontradoForm(forms.ModelForm):
             ("", "Selecciona un color...")
         ] + opciones
 
+    def clean_foto(self):
+        foto = self.cleaned_data["foto"]
+        if self.files.get(self.add_prefix("foto")):
+            validar_archivo_imagen(foto)
+        return foto
+
+    def clean_nuevas_etiquetas(self):
+        etiquetas = dict.fromkeys(
+            parte.strip().lstrip("#").strip().lower()
+            for parte in self.cleaned_data["nuevas_etiquetas"].split(",")
+        )
+        etiquetas.pop("", None)
+        if len(etiquetas) > 10 or any(len(nombre) > 50 for nombre in etiquetas):
+            raise forms.ValidationError("Agrega hasta 10 etiquetas de 50 caracteres cada una.")
+        return etiquetas
+
     def save(self, commit=True):
-        objeto = super().save(commit=commit)
-        raw_nuevas = self.cleaned_data.get("nuevas_etiquetas", "")
-        if raw_nuevas:
-            for nombre in [n.strip() for n in raw_nuevas.split(",") if n.strip()]:
-                etiqueta, _ = EtiquetaObjeto.objects.get_or_create(
-                    nombre__iexact=nombre,
-                    defaults={"nombre": nombre[:50]},
-                )
-                objeto.etiquetas.add(etiqueta)
+        objeto = super().save(commit=False)
+        if self.files.get(self.add_prefix("foto")):
+            objeto.miniatura = generar_miniatura_imagen(objeto.foto)
+        elif not objeto.foto:
+            objeto.miniatura = None
+        if commit:
+            with transaction.atomic():
+                objeto.save()
+                self.save_m2m()
         return objeto
+
+    @transaction.atomic
+    def _save_m2m(self):
+        super()._save_m2m()
+        for nombre in self.cleaned_data["nuevas_etiquetas"]:
+            etiqueta = EtiquetaObjeto.objects.filter(nombre__iexact=nombre).first()
+            if etiqueta is None:
+                etiqueta, _ = EtiquetaObjeto.objects.get_or_create(nombre=nombre)
+            self.instance.etiquetas.add(etiqueta)
+
+
+class ReclamoForm(forms.Form):
+    respuestas_dadas = forms.CharField(min_length=10, max_length=2000)
+    evidencia = forms.FileField(required=False, validators=[validar_archivo_identificacion])
+    identificacion = forms.FileField(required=False, validators=[validar_archivo_identificacion])

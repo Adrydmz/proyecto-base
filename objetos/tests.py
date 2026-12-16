@@ -13,6 +13,7 @@ from decimal import Decimal
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 
@@ -122,6 +123,44 @@ class StripePagosYWebhookTests(TestCase):
         self.solicitud.refresh_from_db()
         self.assertEqual(self.solicitud.stripe_session_id, "cs_test_a1b2c3d4")
         self.assertEqual(self.solicitud.estado, SolicitudEnvioPago.EstadoPago.PENDIENTE)
+
+    @override_settings(STRIPE_SECRET_KEY="sk_test_mock")
+    @patch("stripe.checkout.Session.create")
+    def test_checkout_redirige_al_reclamante_a_stripe(self, crear_sesion):
+        self.objeto.estado = ObjetoEncontrado.Estado.RECLAMO_APROBADO
+        self.objeto.save(update_fields=["estado"])
+        Membresia.objects.create(organizacion=self.org, usuario=self.solicitante)
+        self.client.force_login(self.solicitante)
+        checkout = "https://checkout.stripe.com/c/pay/cs_test_envio"
+        crear_sesion.return_value = {"id": "cs_test_envio", "url": checkout}
+        ruta = reverse("objetos:pagar_envio", args=[self.org.slug, self.objeto.uuid, self.reclamo.uuid])
+        respuesta = self.client.post(ruta, {"direccion_envio": "Av. Morelos 123", "monto_mxn": "1"})
+        self.assertRedirects(respuesta, checkout, fetch_redirect_response=False)
+        self.solicitud.refresh_from_db()
+        self.assertEqual(self.solicitud.monto_mxn, Decimal("90.00"))
+        self.assertEqual(self.solicitud.stripe_session_id, "cs_test_envio")
+
+    def test_webhook_oxxo_pendiente_y_confirmacion_repetida(self):
+        from .pagos import procesar_evento_stripe
+
+        self.solicitud.stripe_session_id = "cs_test_oxxo"
+        self.solicitud.save(update_fields=["stripe_session_id"])
+        evento_pendiente = {
+            "id": "evt_cupon", "type": "checkout.session.completed",
+            "data": {"object": {"id": "cs_test_oxxo", "payment_status": "unpaid"}},
+        }
+        self.assertTrue(procesar_evento_stripe(evento_pendiente))
+        self.solicitud.refresh_from_db()
+        self.assertEqual(self.solicitud.estado, SolicitudEnvioPago.EstadoPago.PENDIENTE)
+
+        evento_pagado = {
+            "id": "evt_pagado", "type": "checkout.session.async_payment_succeeded",
+            "data": {"object": {"id": "cs_test_oxxo", "payment_status": "paid"}},
+        }
+        self.assertTrue(procesar_evento_stripe(evento_pagado))
+        self.assertFalse(procesar_evento_stripe(evento_pagado))
+        self.solicitud.refresh_from_db()
+        self.assertEqual(self.solicitud.estado, SolicitudEnvioPago.EstadoPago.PAGADO)
 
 
 class CacheResumenYConsultasTests(TestCase):
@@ -259,6 +298,23 @@ class ReglasObjetosPerdidosTest(TestCase):
                     respuestas_dadas="Forzado",
                     estado=Reclamo.Estado.APROBADO,
                 )
+
+    def test_formulario_guarda_hashtags_despues_del_objeto(self):
+        ruta = reverse("objetos:crear", args=[self.org.slug])
+        self.client.force_login(self.personal_a)
+        respuesta = self.client.post(ruta, {
+            "titulo": "Mochila con hashtags",
+            "categoria": ObjetoEncontrado.Categoria.MOCHILA,
+            "color": "gris",
+            "lugar_hallazgo": "Biblioteca",
+            "fecha_hallazgo": timezone.localtime().strftime("%Y-%m-%dT%H:%M"),
+            "tamano": ObjetoEncontrado.Tamano.CHICO,
+            "zona_envio": ObjetoEncontrado.ZonaEnvio.LOCAL,
+            "nuevas_etiquetas": "#Mochila, #mochila, Campus",
+        })
+        objeto = ObjetoEncontrado.objects.get(titulo="Mochila con hashtags")
+        self.assertRedirects(respuesta, reverse("objetos:detalle", args=[self.org.slug, objeto.uuid]))
+        self.assertCountEqual(objeto.etiquetas.values_list("nombre", flat=True), ["mochila", "campus"])
 
     def test_bloqueo_tras_tres_intentos_fallidos(self):
         for i in range(3):
