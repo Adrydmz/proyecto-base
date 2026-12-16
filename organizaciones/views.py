@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import EmailMultiAlternatives
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,6 +17,7 @@ from django.utils.text import slugify
 from django.utils import timezone
 from django.views.generic import CreateView, ListView, UpdateView, View
 
+from .aprobaciones import PERMISO_APROBAR_ORGANIZACION, aprobar_solicitudes
 from .models import (
     InvitacionOrganizacion,
     Membresia,
@@ -41,11 +42,12 @@ class ListaOrganizacionesView(ListView):
         if self.solo_objetos:
             return operativas if user.is_superuser else operativas.filter(pk__in=self.roles)
         if user.is_superuser:
-            return Organizacion.objects.all()
+            return Organizacion.objects.select_related("creada_por")
         if user.is_authenticated:
-            return Organizacion.objects.filter(
-                Q(pk__in=operativas) | Q(creada_por=user) | Q(pk__in=self.roles)
-            )
+            visibles = Q(pk__in=operativas) | Q(creada_por=user) | Q(pk__in=self.roles)
+            if user.has_perm(PERMISO_APROBAR_ORGANIZACION):
+                return Organizacion.objects.filter(visibles | Q(aprobada=False)).select_related("creada_por")
+            return Organizacion.objects.filter(visibles)
         return operativas
 
     def get_context_data(self, **kwargs):
@@ -83,6 +85,18 @@ class CrearOrganizacionView(LoginRequiredMixin, CreateView):
         org.save()
         messages.success(self.request, "Recibimos tu solicitud. Podrás revisar el plan cuando la plataforma la apruebe.")
         return redirect("organizaciones:miembros", slug=org.slug)
+
+
+class AprobarOrganizacionView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    permission_required = PERMISO_APROBAR_ORGANIZACION
+
+    def post(self, request, slug):
+        org = get_object_or_404(Organizacion, slug=slug)
+        if aprobar_solicitudes(Organizacion.objects.filter(pk=org.pk), request):
+            messages.success(request, "Solicitud aprobada. El titular ya puede abrir el Checkout del plan.")
+        else:
+            messages.info(request, "Esta solicitud ya está aprobada.")
+        return redirect("organizaciones:lista")
 
 
 class InvitarMiembroView(LoginRequiredMixin, View):

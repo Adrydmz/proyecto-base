@@ -2,6 +2,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import get_resolver, reverse
@@ -108,6 +109,67 @@ class OrganizacionesFlujoTests(TestCase):
         self.client.force_login(self.miembro)
         url = reverse("organizaciones:cambiar_rol", args=[self.org.slug, lider.pk])
         self.assertEqual(self.client.post(url, {"rol": Membresia.Rol.USUARIO}).status_code, 403)
+
+    def test_superusuario_puede_aprobar_desde_organizaciones(self):
+        solicitud = Organizacion.objects.create(
+            nombre="Campus pendiente", slug="campus-pendiente", creada_por=self.externo, requiere_plan=True
+        )
+        url = reverse("organizaciones:aprobar", args=[solicitud.slug])
+        self.client.force_login(self.externo)
+        self.assertNotContains(self.client.get(reverse("organizaciones:lista")), "Aprobar solicitud")
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.admin.is_staff = self.admin.is_superuser = True
+        self.admin.save(update_fields=["is_staff", "is_superuser"])
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse("organizaciones:lista")), "Aprobar solicitud")
+        self.assertEqual(self.client.post(url).status_code, 302)
+        solicitud.refresh_from_db()
+        self.assertEqual(solicitud.aprobada_por, self.admin)
+        self.assertFalse(solicitud.operativa)
+        fecha_aprobacion = solicitud.aprobada_en
+        self.assertEqual(self.client.post(url).status_code, 302)
+        solicitud.refresh_from_db()
+        self.assertEqual(solicitud.aprobada_en, fecha_aprobacion)
+
+    def test_admin_puede_aprobar_desde_la_ficha_con_el_permiso_propio(self):
+        solicitud = Organizacion.objects.create(
+            nombre="Segundo campus", slug="segundo-campus", creada_por=self.externo, requiere_plan=True
+        )
+        self.miembro.is_staff = True
+        self.miembro.save(update_fields=["is_staff"])
+        self.miembro.user_permissions.add(Permission.objects.get(
+            content_type__app_label="organizaciones", codename="aprobar_solicitud_organizacion"
+        ))
+        self.client.force_login(self.miembro)
+        self.assertContains(
+            self.client.get(reverse("admin:organizaciones_organizacion_change", args=[solicitud.pk])),
+            "Aprobar solicitud",
+        )
+        respuesta = self.client.post(
+            reverse("admin:organizaciones_organizacion_changelist"),
+            {"action": "aprobar_organizaciones", "index": "0", "_selected_action": [solicitud.pk]},
+        )
+        self.assertEqual(respuesta.status_code, 302)
+        solicitud.refresh_from_db()
+        self.assertEqual(solicitud.aprobada_por, self.miembro)
+
+    @override_settings(STRIPE_SECRET_KEY="sk_test_demo", STRIPE_PRECIO_MENSUAL_ID="price_demo")
+    @patch("stripe.Price.retrieve")
+    @patch("stripe.checkout.Session.create")
+    def test_checkout_del_plan_restringe_los_metodos_a_tarjeta(self, crear_sesion, recuperar_precio):
+        recuperar_precio.return_value = {
+            "active": True, "unit_amount": 9900,
+            "recurring": {"interval": "month", "interval_count": 1},
+        }
+        crear_sesion.return_value = {
+            "id": "cs_test_plan", "url": "https://checkout.stripe.com/c/pay/cs_test_plan",
+        }
+        self.client.force_login(self.admin)
+        respuesta = self.client.post(reverse("organizaciones:pagar_plan", args=[self.org.slug]))
+        self.assertRedirects(respuesta, crear_sesion.return_value["url"], fetch_redirect_response=False)
+        self.assertEqual(crear_sesion.call_args.kwargs["allowed_payment_method_types"], ["card"])
+        self.org.refresh_from_db()
+        self.assertEqual(self.org.stripe_plan_checkout_id, "cs_test_plan")
 
     def test_solicitud_duplicada_no_da_acceso_y_el_lider_puede_resolverla(self):
         Membresia.objects.create(organizacion=self.org, usuario=self.admin, rol=Membresia.Rol.ENCARGADO)

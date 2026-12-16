@@ -17,7 +17,7 @@ Para crear la primera cuenta administradora, usa `docker compose exec web python
 
 ## Organizaciones y permisos
 
-1. Una cuenta registrada envía **Solicitar organización**. En Django Admin, la plataforma usa **Aprobar organizaciones seleccionadas** para habilitar el Checkout y enviar el enlace al solicitante.
+1. Una cuenta registrada envía **Solicitar organización**. Un superusuario o una cuenta con el permiso **Puede aprobar solicitudes de organización** usa **Aprobar solicitud** en **Organizaciones** para habilitar el Checkout y enviar el enlace al solicitante. En Django Admin, un usuario del personal con ese permiso también puede aprobar desde la ficha o con **Aprobar organizaciones seleccionadas** en la lista.
 2. El solicitante abre **Ver solicitud**, elige **Aceptar y pagar en Stripe** y completa el pago de prueba. El webhook asigna el rol **Encargado** y registra el fin del mes pagado. Cada factura de renovación pagada amplía la vigencia. Las organizaciones ya aprobadas antes de este cambio conservan su acceso.
 3. En **Administrar**, el líder puede aprobar solicitudes, enviar invitaciones y cambiar el rol de otros miembros a **Usuario**, **Personal de la oficina** o **Encargado**. El titular conserva su rol. La invitación exige verificar la dirección que recibió el correo.
 4. El líder y los superusuarios aprueban reclamos y consultan el panel. Tras la aprobación, el reclamante selecciona y paga envío o recolección. Configura el **Punto de recolección** al editar la organización. Otro miembro del personal verifica el ID de Stripe del comprobante antes de registrar la entrega.

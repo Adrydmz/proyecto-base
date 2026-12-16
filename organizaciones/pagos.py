@@ -36,7 +36,7 @@ def crear_checkout_mensual(organizacion_id, correo, url):
         raise ValidationError("Configura un precio de pago activo con un intervalo de un mes.")
     sesion = stripe.checkout.Session.create(
         mode="subscription",
-        payment_method_types=["card"],
+        allowed_payment_method_types=["card"],
         customer_email=correo or None,
         line_items=[{"price": precio_id, "quantity": 1}],
         metadata={"organizacion_id": str(org.pk)},

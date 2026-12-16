@@ -131,7 +131,7 @@ class StripePagosYWebhookTests(TestCase):
             "direccion_envio": "Av. Morelos 123", "monto_mxn": "1", "metodo_pago": "oxxo",
         })
         self.assertRedirects(respuesta, checkout, fetch_redirect_response=False)
-        self.assertEqual(crear_sesion.call_args.kwargs["payment_method_types"], ["card"])
+        self.assertEqual(crear_sesion.call_args.kwargs["allowed_payment_method_types"], ["card"])
         self.solicitud.refresh_from_db()
         self.assertEqual(self.solicitud.monto_mxn, Decimal("90.00"))
         self.assertEqual(self.solicitud.stripe_session_id, "cs_test_envio")
@@ -163,7 +163,7 @@ class StripePagosYWebhookTests(TestCase):
         respuesta = self.client.post(ruta, datos)
         self.assertRedirects(respuesta, checkout, fetch_redirect_response=False)
         self.assertEqual(
-            [llamada.kwargs["payment_method_types"] for llamada in crear_sesion.call_args_list],
+            [llamada.kwargs["allowed_payment_method_types"] for llamada in crear_sesion.call_args_list],
             [["card"], ["card"]],
         )
 

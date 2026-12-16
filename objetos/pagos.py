@@ -107,7 +107,7 @@ def crear_sesion_checkout_envio(
 
     sesion = stripe.checkout.Session.create(
         mode="payment",
-        payment_method_types=["card"],
+        allowed_payment_method_types=["card"],
         line_items=[
             {
                 "price_data": {

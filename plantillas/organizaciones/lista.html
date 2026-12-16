@@ -26,7 +26,16 @@
           </div>
           <h2 class="h5 organization-name mb-1">{{ org.nombre }}</h2>
           <p class="text-muted small mb-3">{{ org.get_tipo_display }}</p>
+          {% if not solo_objetos and not org.aprobada and perms.organizaciones.aprobar_solicitud_organizacion %}
+            <p class="small text-muted">Solicitada por {{ org.creada_por.email|default:org.creada_por.username }}</p>
+          {% endif %}
           <div class="d-flex flex-wrap gap-2 mt-auto">
+            {% if not solo_objetos and not org.aprobada and perms.organizaciones.aprobar_solicitud_organizacion %}
+              <form method="post" action="{% url 'organizaciones:aprobar' slug=org.slug %}">
+                {% csrf_token %}
+                <button class="btn btn-primary btn-sm" type="submit">Aprobar solicitud</button>
+              </form>
+            {% endif %}
             {% if org.operativa %}
               {% if user.is_superuser or org.id in miembro_ids %}
                 <a class="btn btn-primary btn-sm" href="{% url 'objetos:lista' slug=org.slug %}">Ver catálogo</a>
@@ -40,9 +49,9 @@
                 <a class="btn btn-outline-primary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">{% if org.operativa %}Administrar{% else %}Ver solicitud{% endif %}</a>
               {% elif org.id in miembro_ids %}
                 <a class="btn btn-outline-secondary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">Mi membresía</a>
-              {% elif user.is_authenticated %}
+              {% elif user.is_authenticated and org.operativa %}
                 <a class="btn btn-primary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">Solicitar ingreso</a>
-              {% else %}
+              {% elif not user.is_authenticated %}
                 <a class="btn btn-outline-primary btn-sm" href="{% url 'account_login' %}?next={% url 'organizaciones:miembros' slug=org.slug %}">Iniciar sesión para unirme</a>
               {% endif %}
             {% endif %}

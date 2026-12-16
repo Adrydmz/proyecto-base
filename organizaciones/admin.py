@@ -1,9 +1,7 @@
 from django.contrib import admin
-from django.core.mail import send_mail
-from django.db import transaction
-from django.urls import reverse
-from django.utils import timezone
+from django.contrib import messages
 
+from .aprobaciones import PERMISO_APROBAR_ORGANIZACION, aprobar_solicitudes
 from .models import InvitacionOrganizacion, Membresia, Organizacion
 
 
@@ -13,27 +11,17 @@ class MembresiaInline(admin.TabularInline):
 
 
 @admin.action(description="Aprobar organizaciones seleccionadas", permissions=["aprobar"])
-@transaction.atomic
 def aprobar_organizaciones(modeladmin, request, queryset):
-    for organizacion in queryset.select_related("creada_por").select_for_update().filter(aprobada=False):
-        organizacion.aprobada = True
-        organizacion.aprobada_en = timezone.now()
-        organizacion.aprobada_por = request.user
-        organizacion.save(update_fields=["aprobada", "aprobada_en", "aprobada_por"])
-        if organizacion.requiere_plan and organizacion.creada_por.email:
-            url = request.build_absolute_uri(
-                reverse("organizaciones:miembros", args=[organizacion.slug])
-            )
-            correo = organizacion.creada_por.email
-            transaction.on_commit(lambda correo=correo, url=url: send_mail(
-                "Tu solicitud de organización fue aprobada",
-                f"Revisa el plan mensual de Obfinder y completa el Checkout de prueba para activar el espacio.\n\n{url}",
-                None, [correo], fail_silently=True,
-            ))
+    total = aprobar_solicitudes(queryset, request)
+    if total:
+        modeladmin.message_user(request, f"Solicitudes aprobadas: {total}.", level=messages.SUCCESS)
+    else:
+        modeladmin.message_user(request, "La selección no tenía solicitudes pendientes.", level=messages.INFO)
 
 
 @admin.register(Organizacion)
 class OrganizacionAdmin(admin.ModelAdmin):
+    change_form_template = "admin/organizaciones/organizacion/change_form.html"
     list_display = ["nombre", "tipo", "creada_por", "aprobada", "plan_pagado_hasta", "creada_en"]
     list_filter = ["tipo", "aprobada"]
     search_fields = ["nombre", "slug"]
@@ -46,7 +34,16 @@ class OrganizacionAdmin(admin.ModelAdmin):
     )
 
     def has_aprobar_permission(self, request):
-        return request.user.has_perm("organizaciones.aprobar_solicitud_organizacion")
+        return request.user.has_perm(PERMISO_APROBAR_ORGANIZACION)
+
+    def has_view_permission(self, request, obj=None):
+        return super().has_view_permission(request, obj) or self.has_aprobar_permission(request)
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        context["puede_aprobar_solicitud"] = bool(
+            obj and not obj.aprobada and self.has_aprobar_permission(request)
+        )
+        return super().render_change_form(request, context, add, change, form_url, obj)
 
 
 @admin.register(Membresia)
