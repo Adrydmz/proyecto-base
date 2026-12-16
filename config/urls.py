@@ -8,7 +8,6 @@ from objetos.views import WebhookStripeView
 
 urlpatterns = [
     path(settings.ADMIN_URL, admin.site.urls),
-    path("webhooks/stripe/", WebhookStripeView.as_view(), name="webhook_stripe"),
     path("cuentas/", include("allauth.urls")),
     path("organizaciones/", include("organizaciones.urls")),
     path("", include("paginas.urls")),
@@ -16,6 +15,7 @@ urlpatterns = [
     path(
         "o/<slug:slug>/invitar/", InvitarMiembroView.as_view(), name="invitar_miembro"
     ),
+    path("webhooks/stripe/", WebhookStripeView.as_view(), name="webhook_stripe"),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
 if "debug_toolbar" in settings.INSTALLED_APPS:
