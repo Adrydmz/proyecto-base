@@ -4,9 +4,11 @@ from django.contrib import admin
 from django.urls import include, path
 
 from organizaciones.views import InvitarMiembroView
+from objetos.views import WebhookStripeView
 
 urlpatterns = [
     path(settings.ADMIN_URL, admin.site.urls),
+    path("webhooks/stripe/", WebhookStripeView.as_view(), name="webhook_stripe"),
     path("cuentas/", include("allauth.urls")),
     path("organizaciones/", include("organizaciones.urls")),
     path("", include("paginas.urls")),
