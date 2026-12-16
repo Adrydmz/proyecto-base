@@ -21,6 +21,17 @@
         <form method="post" enctype="multipart/form-data" class="card card-body" data-upload-form>
           {% csrf_token %}
           {{ form|crispy }}
+          <div class="mb-3" data-tag-editor hidden>
+            <label class="form-label" for="nueva-etiqueta">Agregar hashtags</label>
+            <div class="input-group">
+              <input class="form-control" id="nueva-etiqueta" type="text" maxlength="50"
+                     placeholder="Ej. funda azul" autocomplete="off" aria-describedby="ayuda-hashtags">
+              <button class="btn btn-outline-primary" type="button" data-add-tag>Agregar</button>
+            </div>
+            <div id="ayuda-hashtags" class="form-text">Agrega cada etiqueta con el botón o con Enter.</div>
+            <div class="d-flex flex-wrap gap-2 mt-2" data-tag-list></div>
+            <p class="form-text mb-0" data-tag-status role="status"></p>
+          </div>
           <div class="mb-3" data-image-preview hidden>
             <img class="upload-preview" alt="Vista previa del objeto">
             <small class="d-block text-muted mt-2" data-file-name></small>

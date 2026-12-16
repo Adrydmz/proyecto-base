@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     AdjuntoReclamoView,
     AprobarReclamoView,
+    ComprobantePagoView,
     CrearObjetoOrganizacionView,
     CrearReclamoView,
     DetalleObjetoOrganizacionView,
@@ -30,6 +31,7 @@ urlpatterns = [
         name="eliminar",
     ),
     path("<uuid:uuid>/reclamos/<uuid:reclamo_uuid>/adjuntos/<str:tipo>/", AdjuntoReclamoView.as_view(), name="adjunto_reclamo"),
+    path("<uuid:uuid>/reclamos/<uuid:reclamo_uuid>/comprobante/", ComprobantePagoView.as_view(), name="comprobante"),
     path("<uuid:uuid>/reclamar/", CrearReclamoView.as_view(), name="reclamar"),
     path(
         "<uuid:uuid>/reclamos/<uuid:reclamo_uuid>/aprobar/",

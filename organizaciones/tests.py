@@ -1,8 +1,11 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import get_resolver, reverse
+from django.utils import timezone
 
 from .models import Membresia, Organizacion, SolicitudSuscripcion
 
@@ -59,18 +62,52 @@ class OrganizacionesFlujoTests(TestCase):
                     rol=Membresia.Rol.PERSONAL,
                 )
 
-    def test_solo_lider_autorizado_puede_crear_una_organizacion(self):
+    @override_settings(STRIPE_SECRET_KEY="sk_test_demo")
+    @patch("stripe.Subscription.retrieve")
+    def test_es_aprobada_antes_del_pago_y_el_webhook_asigna_al_lider(self, recuperar_plan):
+        from objetos.pagos import procesar_evento_stripe
+
         self.client.force_login(self.admin)
         url = reverse("organizaciones:crear")
         datos = {"nombre": "Campus Norte", "tipo": Organizacion.TipoEspacio.CAMPUS}
-        self.assertEqual(self.client.post(url, datos).status_code, 403)
-        self.admin.user_permissions.add(Permission.objects.get(
-            content_type__app_label="organizaciones", codename="crear_organizacion_como_lider"
-        ))
         self.assertEqual(self.client.post(url, datos).status_code, 302)
         creada = Organizacion.objects.get(nombre="Campus Norte")
         self.assertFalse(creada.aprobada)
+        self.assertFalse(creada.membresias.exists())
+        creada.aprobada = True
+        creada.stripe_plan_checkout_id = "cs_solicitud"
+        creada.save(update_fields=["aprobada", "stripe_plan_checkout_id"])
+        self.assertEqual(self.client.get(reverse("objetos:lista", args=[creada.slug])).status_code, 404)
+        fecha = timezone.now() + timedelta(days=30)
+        recuperar_plan.return_value = {
+            "status": "active", "items": {"data": [{"current_period_end": int(fecha.timestamp())}]},
+        }
+        procesar_evento_stripe({
+            "id": "evt_plan", "type": "checkout.session.completed",
+            "data": {"object": {
+                "id": "cs_solicitud", "mode": "subscription", "subscription": "sub_demo",
+                "payment_status": "paid", "amount_total": 9900,
+            }},
+        })
+        creada.refresh_from_db()
         self.assertEqual(creada.membresias.get(usuario=self.admin).rol, Membresia.Rol.ENCARGADO)
+        self.assertTrue(creada.operativa)
+        self.assertEqual(self.client.get(reverse("objetos:lista", args=[creada.slug])).status_code, 200)
+        creada.plan_pagado_hasta = timezone.now() - timedelta(seconds=1)
+        creada.save(update_fields=["plan_pagado_hasta"])
+        self.assertEqual(self.client.get(reverse("objetos:lista", args=[creada.slug])).status_code, 404)
+
+    def test_lider_puede_delegar_y_el_miembro_no_puede_cambiar_al_titular(self):
+        lider = Membresia.objects.create(organizacion=self.org, usuario=self.admin, rol=Membresia.Rol.ENCARGADO)
+        miembro = Membresia.objects.create(organizacion=self.org, usuario=self.miembro)
+        self.client.force_login(self.admin)
+        url = reverse("organizaciones:cambiar_rol", args=[self.org.slug, miembro.pk])
+        self.assertEqual(self.client.post(url, {"rol": Membresia.Rol.ENCARGADO}).status_code, 302)
+        miembro.refresh_from_db()
+        self.assertEqual(miembro.rol, Membresia.Rol.ENCARGADO)
+        self.client.force_login(self.miembro)
+        url = reverse("organizaciones:cambiar_rol", args=[self.org.slug, lider.pk])
+        self.assertEqual(self.client.post(url, {"rol": Membresia.Rol.USUARIO}).status_code, 403)
 
     def test_solicitud_duplicada_no_da_acceso_y_el_lider_puede_resolverla(self):
         Membresia.objects.create(organizacion=self.org, usuario=self.admin, rol=Membresia.Rol.ENCARGADO)

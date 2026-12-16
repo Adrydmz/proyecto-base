@@ -17,20 +17,20 @@ Para crear la primera cuenta administradora, usa `docker compose exec web python
 
 ## Organizaciones y permisos
 
-1. En Django Admin, crea el grupo **Líderes de organización**, agrega el permiso **Puede crear organizaciones como líder** y asigna el grupo a la cuenta autorizada.
-2. La cuenta crea una organización desde **Organizaciones**. Obfinder le asigna el rol **Encargado** en ese espacio. La plataforma publica el espacio mediante la acción **Aprobar organizaciones seleccionadas**.
-3. Una persona puede solicitar ingreso desde **Organizaciones**. El líder acepta o rechaza la solicitud desde **Miembros y plan**. Al aceptar, el catálogo aparece en **Objetos**. La invitación por correo requiere iniciar sesión con la dirección verificada que recibió el enlace.
-4. El líder y los superusuarios aprueban reclamos y consultan el panel. El personal registra objetos y puede confirmar una entrega si no aprobó el reclamo. El acceso a objetos y archivos comprueba la membresía en la organización del recurso.
+1. Una cuenta registrada envía **Solicitar organización**. En Django Admin, la plataforma usa **Aprobar organizaciones seleccionadas** para habilitar el Checkout y enviar el enlace al solicitante.
+2. El solicitante abre **Ver solicitud**, elige **Aceptar y pagar en Stripe** y completa el pago de prueba. El webhook asigna el rol **Encargado** y registra el fin del mes pagado. Cada factura de renovación pagada amplía la vigencia. Las organizaciones ya aprobadas antes de este cambio conservan su acceso.
+3. En **Administrar**, el líder puede aprobar solicitudes, enviar invitaciones y cambiar el rol de otros miembros a **Usuario**, **Personal de la oficina** o **Encargado**. El titular conserva su rol. La invitación exige verificar la dirección que recibió el correo.
+4. El líder y los superusuarios aprueban reclamos y consultan el panel. Tras la aprobación, el reclamante selecciona y paga envío o recolección. Configura el **Punto de recolección** al editar la organización. Otro miembro del personal verifica el ID de Stripe del comprobante antes de registrar la entrega.
 
 Un miembro puede tener un rol diferente en cada organización. Las solicitudes de ingreso y las invitaciones tienen su propio historial. Las fotos del catálogo y los adjuntos se sirven mediante rutas autenticadas. Las pruebas del 404 entre espacios y del 403 dentro del mismo espacio se ejecutan con `manage.py test`.
 
 ## Stripe de prueba
 
 - Configura `STRIPE_SECRET_KEY` con una clave de prueba de Stripe.
-- Crea un precio recurrente de un mes en el entorno de prueba y configura su ID `price_…` en `STRIPE_PRECIO_MENSUAL_ID`. El líder abre ese Checkout desde **Miembros y plan**. El plan mensual queda vinculado a la organización.
-- Para una entrega a domicilio, el reclamante escribe su dirección y abre Stripe Checkout. El servidor calcula el monto. El Checkout de envío admite tarjeta y OXXO según la disponibilidad en la cuenta de Stripe. El plan mensual usa tarjeta.
-- Registra el endpoint `/webhooks/stripe/` de tu entorno en Stripe y usa su secreto `whsec_…` en `STRIPE_WEBHOOK_SECRET`. Suscribe `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `customer.subscription.updated` y `customer.subscription.deleted`.
-- Usa una [tarjeta de prueba de Stripe](https://docs.stripe.com/testing). Checkout muestra los rechazos. Un cupón OXXO deja el envío pendiente hasta que Stripe confirme el pago mediante el webhook firmado.
+- Crea un precio recurrente de un mes en el entorno de prueba y configura su ID `price_…` en `STRIPE_PRECIO_MENSUAL_ID`. Define `RECOLECCION_MXN` si quieres cambiar los $50 MXN de prueba de la recolección. Stripe Checkout usa tarjeta para el plan y tarjeta u OXXO para la entrega, según la cuenta.
+- Registra `/webhooks/stripe/` y usa su secreto `whsec_…` en `STRIPE_WEBHOOK_SECRET`. Suscribe `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `invoice.paid`, `customer.subscription.updated` y `customer.subscription.deleted`.
+- En Checkout usa `4242 4242 4242 4242`, una fecha futura y un CVC de tres dígitos. Para demostrar un rechazo, usa `4000 0000 0000 0002`. Un cupón OXXO queda pendiente hasta que Stripe envía la confirmación. Consulta las [tarjetas de prueba de Stripe](https://docs.stripe.com/testing).
+- Con el pago confirmado, el reclamante puede descargar el PDF desde el detalle y lo recibe por correo. El recibo muestra el punto de recolección o la dirección de envío, el folio del reclamo y el ID del pago. Para entrega, el personal introduce el ID tal como aparece en el PDF. El servidor lo compara con el pago confirmado del reclamo.
 
 ## Modelo de datos
 

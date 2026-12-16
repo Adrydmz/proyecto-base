@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 import stripe
 from django.conf import settings
@@ -16,33 +17,33 @@ def configurar_stripe_pruebas():
     stripe.api_key = secret_key
 
 
-def _descripcion_envio(objeto) -> str:
-    partes = []
-    if hasattr(objeto, "get_zona_envio_display"):
-        partes.append(f"Zona: {objeto.get_zona_envio_display()}")
-    if hasattr(objeto, "get_tamano_display"):
-        partes.append(f"Tamaño: {objeto.get_tamano_display()}")
-    return " · ".join(partes) if partes else f"Objeto #{objeto.pk}"
-
-
 @transaction.atomic
 def crear_sesion_checkout_envio(
-    reclamo: Reclamo, direccion_envio: str, success_url: str, cancel_url: str
+    reclamo: Reclamo, direccion_envio: str, success_url: str, cancel_url: str,
+    modalidad=SolicitudEnvioPago.Modalidad.ENVIO,
 ):
-    reclamo = Reclamo.objects.select_for_update().select_related("objeto").get(pk=reclamo.pk)
+    reclamo = Reclamo.objects.select_for_update(of=("self",)).select_related("objeto__organizacion").get(pk=reclamo.pk)
     if (
         reclamo.estado != Reclamo.Estado.APROBADO
         or reclamo.objeto.estado != ObjetoEncontrado.Estado.RECLAMO_APROBADO
     ):
-        raise ValidationError(
-            "Solo se puede generar pago de envío para un reclamo aprobado."
-        )
+        raise ValidationError("Solo se puede pagar un reclamo aprobado.")
 
     existente = SolicitudEnvioPago.objects.filter(reclamo=reclamo).first()
-    if existente and existente.estado == SolicitudEnvioPago.EstadoPago.PAGADO:
-        raise ValidationError("El envío para este reclamo ya fue pagado.")
+    if (
+        existente and existente.estado == SolicitudEnvioPago.EstadoPago.PAGADO
+        and existente.stripe_payment_intent_id
+    ):
+        raise ValidationError("Este reclamo ya se pagó.")
 
-    direccion_limpia = (direccion_envio or "").strip()
+    if modalidad not in SolicitudEnvioPago.Modalidad.values:
+        raise ValidationError("Elige envío o recolección.")
+    recoleccion = modalidad == SolicitudEnvioPago.Modalidad.RECOLECCION
+    direccion_limpia = (
+        reclamo.objeto.organizacion.punto_recoleccion if recoleccion else direccion_envio
+    ).strip()
+    if recoleccion and not direccion_limpia:
+        raise ValidationError("La organización aún no configuró un punto de recolección.")
     if not direccion_limpia:
         raise ValidationError("Debes indicar una dirección de envío.")
     if len(direccion_limpia) > 255:
@@ -51,26 +52,31 @@ def crear_sesion_checkout_envio(
     if existente and existente.estado == SolicitudEnvioPago.EstadoPago.PENDIENTE and existente.stripe_session_id:
         sesion = stripe.checkout.Session.retrieve(existente.stripe_session_id)
         if sesion["status"] == "open":
-            if direccion_limpia != existente.direccion_envio:
-                raise ValidationError("Ya existe un pago iniciado con otra dirección.")
-            return existente, sesion
+            if direccion_limpia != existente.direccion_envio or modalidad != existente.modalidad:
+                stripe.checkout.Session.expire(existente.stripe_session_id)
+            else:
+                return existente, sesion
         if sesion["status"] == "complete":
             raise ValidationError("El pago está pendiente de confirmación. Si elegiste OXXO, paga el cupón para completar el envío.")
 
-    tarifa_raw = calcular_tarifa_envio(reclamo.objeto)
+    tarifa_raw = settings.RECOLECCION_MXN if recoleccion else calcular_tarifa_envio(reclamo.objeto)
     monto_mxn = (
         tarifa_raw if isinstance(tarifa_raw, Decimal) else Decimal(str(tarifa_raw))
     )
     if monto_mxn <= Decimal("0"):
-        raise ValidationError("El monto de envío debe ser mayor a cero.")
+        raise ValidationError("El importe debe ser mayor a cero.")
     monto_centavos = int((monto_mxn * Decimal("100")).quantize(Decimal("1")))
 
     solicitud, _ = SolicitudEnvioPago.objects.update_or_create(
         reclamo=reclamo,
         defaults={
             "direccion_envio": direccion_limpia,
+            "modalidad": modalidad,
             "monto_mxn": monto_mxn,
             "estado": SolicitudEnvioPago.EstadoPago.PENDIENTE,
+            "stripe_payment_intent_id": "",
+            "pagado_en": None,
+            "comprobante_enviado_en": None,
         },
     )
 
@@ -83,8 +89,7 @@ def crear_sesion_checkout_envio(
                     "currency": "mxn",
                     "unit_amount": monto_centavos,
                     "product_data": {
-                        "name": f"Envío: {reclamo.objeto.titulo}",
-                        "description": _descripcion_envio(reclamo.objeto),
+                        "name": f"{solicitud.get_modalidad_display()}: {reclamo.objeto.titulo}",
                     },
                 },
                 "quantity": 1,
@@ -96,12 +101,10 @@ def crear_sesion_checkout_envio(
         },
         success_url=success_url,
         cancel_url=cancel_url,
+        customer_email=reclamo.solicitante.email or None,
     )
 
-    sesion_id = (
-        sesion.get("id") if isinstance(sesion, dict) else getattr(sesion, "id", "")
-    )
-    solicitud.stripe_session_id = sesion_id or ""
+    solicitud.stripe_session_id = sesion["id"]
     solicitud.save(update_fields=["stripe_session_id"])
     return solicitud, sesion
 
@@ -110,11 +113,12 @@ def construir_y_validar_evento_webhook(payload_bytes: bytes, sig_header: str):
     webhook_secret = getattr(settings, "STRIPE_WEBHOOK_SECRET", "") or ""
     if not webhook_secret:
         raise ValueError("Falta STRIPE_WEBHOOK_SECRET")
-    return stripe.Webhook.construct_event(
+    stripe.Webhook.construct_event(
         payload=payload_bytes,
         sig_header=sig_header,
         secret=webhook_secret,
     )
+    return json.loads(payload_bytes)
 
 
 @transaction.atomic
@@ -141,7 +145,7 @@ def procesar_evento_stripe(evento: dict) -> bool:
     if not session_id:
         return True
     raw_pi = data_obj.get("payment_intent")
-    payment_intent = raw_pi.get("id") if isinstance(raw_pi, dict) else (raw_pi or "")
+    payment_intent = raw_pi.get("id") if raw_pi and not isinstance(raw_pi, str) else (raw_pi or "")
 
     if data_obj.get("payment_status") == "paid" and tipo in {
         "checkout.session.completed",
@@ -152,7 +156,11 @@ def procesar_evento_stripe(evento: dict) -> bool:
             .filter(stripe_session_id=session_id)
             .first()
         )
-        if solicitud and solicitud.estado != SolicitudEnvioPago.EstadoPago.PAGADO:
+        if (
+            solicitud and solicitud.estado != SolicitudEnvioPago.EstadoPago.PAGADO
+            and payment_intent and data_obj.get("currency") == "mxn"
+            and data_obj.get("amount_total") == int(solicitud.monto_mxn * 100)
+        ):
             solicitud.estado = SolicitudEnvioPago.EstadoPago.PAGADO
             solicitud.stripe_payment_intent_id = (
                 payment_intent or solicitud.stripe_payment_intent_id

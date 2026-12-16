@@ -59,7 +59,7 @@
     <div class="row g-3">
       {% for objeto in objetos %}
         <div class="col-12 col-md-6 col-lg-4">
-          <div class="card h-100">
+          <div class="card h-100 catalog-card dashboard-nav-card">
             {% if objeto.foto or objeto.miniatura %}
               <img src="{% url 'objetos:foto' slug=org_slug uuid=objeto.uuid tamano='miniatura' %}" class="card-img-top object-photo" alt="{{ objeto.titulo }}" loading="lazy">
             {% endif %}

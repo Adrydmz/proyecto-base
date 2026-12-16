@@ -8,7 +8,7 @@
   </div>
   <div class="d-flex flex-wrap gap-2">
     <a class="btn btn-outline-secondary" href="{% url 'organizaciones:lista' %}">← Organizaciones</a>
-    {% if organizacion.aprobada %}
+    {% if organizacion.operativa %}
       {% if membresia_actual or user.is_superuser %}
         <a class="btn btn-primary" href="{% url 'objetos:lista' slug=organizacion.slug %}">Ver objetos</a>
       {% endif %}
@@ -16,49 +16,35 @@
   </div>
 </div>
 
-{% if not organizacion.aprobada %}
-  <p class="alert alert-info">La organización está pendiente de aprobación por la plataforma.</p>
-{% endif %}
-
-{% if es_encargado %}
-  <div class="row g-3 mb-4">
-    <section class="col-md-6">
-      <div class="card card-body h-100">
-        <h2 class="h5">Plan mensual</h2>
-        {% if organizacion.plan_contratado %}
-          {% if organizacion.stripe_plan_estado == "active" %}
-            <p class="mb-0">Activo en Stripe de prueba.</p>
-          {% else %}
-            <p class="mb-0">Estado en Stripe: {{ organizacion.stripe_plan_estado }}</p>
-          {% endif %}
-        {% elif organizacion.aprobada %}
-          {% if request.GET.pago == "verificando" %}
-            <p>Esperando confirmación de Stripe. Actualiza esta página en un momento.</p>
-          {% else %}
-            <p>Consulta el precio y activa el plan en Stripe Checkout de prueba.</p>
-          {% endif %}
-          <form method="post" action="{% url 'organizaciones:pagar_plan' slug=organizacion.slug %}">
-            {% csrf_token %}
-            <button class="btn btn-primary" type="submit">Abrir Checkout mensual</button>
-          </form>
+{% if puede_pagar_plan %}
+  <section class="card mb-4 organization-card">
+    <div class="card-body p-4">
+      <h2 class="h5">Plan mensual de la organización</h2>
+      {% if not organizacion.aprobada %}
+        <p class="mb-0">Tu solicitud está en revisión. Cuando se apruebe, podrás aceptar el cobro desde aquí.</p>
+      {% elif organizacion.requiere_plan and organizacion.operativa %}
+        <p class="mb-0">Plan activo hasta el <strong>{{ organizacion.plan_pagado_hasta|date:"j F Y, H:i" }}</strong>.</p>
+      {% elif organizacion.plan_contratado %}
+        <p class="mb-0">La suscripción en Stripe está registrada. Si no hay un período pagado vigente, el acceso se activa cuando se confirma la factura correspondiente.</p>
+      {% else %}
+        {% if request.GET.pago == "verificando" %}
+          <p>Stripe está confirmando el pago. Actualiza esta página en un momento.</p>
         {% else %}
-          <p class="mb-0">El plan estará disponible cuando se apruebe la organización.</p>
+          <p>La solicitud está aprobada. Revisa el precio en Stripe y confirma el pago de prueba para activar el espacio durante el primer mes.</p>
         {% endif %}
-      </div>
-    </section>
-    <section class="col-md-6">
-      <div class="card card-body h-100">
-        <h2 class="h5">Configurar organización</h2>
-        <div class="d-flex flex-wrap gap-2">
-          <a class="btn btn-outline-primary" href="{% url 'organizaciones:editar' slug=organizacion.slug %}">Editar</a>
-          {% if not organizacion.plan_contratado %}
-            <a class="btn btn-outline-danger" href="{% url 'organizaciones:eliminar' slug=organizacion.slug %}">Eliminar</a>
-          {% endif %}
-        </div>
-      </div>
-    </section>
+        <form method="post" action="{% url 'organizaciones:pagar_plan' slug=organizacion.slug %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary">Aceptar y pagar en Stripe</button>
+        </form>
+        {% include "objetos/tarjeta_prueba.html" %}
+      {% endif %}
+    </div>
+  </section>
+{% endif %}
+{% if es_encargado %}
+  <div class="d-flex flex-wrap gap-2 mb-4">
+    <a class="btn btn-outline-primary" href="{% url 'organizaciones:editar' slug=organizacion.slug %}">Editar espacio y punto de recolección</a>
   </div>
-  {% if organizacion.aprobada %}
     <section class="card card-body mb-4">
       <h2 class="h5">Solicitudes de ingreso</h2>
       {% for solicitud in solicitudes %}
@@ -81,23 +67,37 @@
         <div class="col-md"><input class="form-control" name="correo" type="email" placeholder="correo@ejemplo.com" aria-label="Correo de la persona invitada" required></div>
         <div class="col-md"><select class="form-select" name="rol" aria-label="Rol">
           {% for valor, etiqueta in roles %}
-            {% if valor != "encargado" or user.is_superuser %}<option value="{{ valor }}">{{ etiqueta }}</option>{% endif %}
+            <option value="{{ valor }}">{{ etiqueta }}</option>
           {% endfor %}
         </select></div>
         <div class="col-md-auto"><button class="btn btn-outline-primary" type="submit">Enviar invitación</button></div>
       </form>
     </section>
-  {% endif %}
   <section class="card card-body">
     <h2 class="h5">Miembros activos</h2>
     <ul class="list-group list-group-flush">
       {% for miembro in membresias %}
-        <li class="list-group-item px-0">{{ miembro.usuario }} · {{ miembro.get_rol_display }}</li>
+        <li class="list-group-item px-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <span>{{ miembro.usuario }} · <strong>{{ miembro.get_rol_display }}</strong></span>
+          {% if miembro.usuario_id != user.id and miembro.usuario_id != organizacion.creada_por_id %}
+            <form method="post" class="d-flex flex-wrap gap-2" action="{% url 'organizaciones:cambiar_rol' slug=organizacion.slug membresia_id=miembro.pk %}">
+              {% csrf_token %}
+              <select name="rol" class="form-select form-select-sm w-auto" aria-label="Rol de {{ miembro.usuario }}">
+                {% for valor, etiqueta in roles %}
+                  <option value="{{ valor }}"{% if valor == miembro.rol %} selected{% endif %}>{{ etiqueta }}</option>
+                {% endfor %}
+              </select>
+              <button type="submit" class="btn btn-sm btn-outline-primary">Guardar rol</button>
+            </form>
+          {% endif %}
+        </li>
       {% empty %}
         <li class="list-group-item px-0">Aún no hay miembros activos.</li>
       {% endfor %}
     </ul>
   </section>
+{% elif not organizacion.operativa %}
+  {% if not puede_pagar_plan %}<p class="alert alert-info">El espacio se abrirá cuando el titular confirme un período del plan.</p>{% endif %}
 {% elif membresia_actual %}
   <p class="alert alert-success">Eres miembro de la organización como {{ membresia_actual.get_rol_display|lower }}.</p>
 {% elif solicitud_propia.estado == "pendiente" %}

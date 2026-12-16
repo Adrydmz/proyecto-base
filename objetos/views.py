@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-import json
+from io import BytesIO
 import stripe
 from django.contrib import messages
 from django.contrib.postgres.lookups import Unaccent
@@ -25,6 +25,7 @@ from django.views.generic import (
 
 from organizaciones.models import Membresia
 from .cache_utils import obtener_resumen_organizacion
+from .comprobantes import enviar_comprobante_confirmado, generar_comprobante
 from .forms import ObjetoEncontradoForm, ReclamoForm
 from .mixins import OrganizacionRequeridaMixin
 from .models import (
@@ -40,6 +41,7 @@ from .pagos import (
 )
 from .services import (
     aprobar_reclamo,
+    calcular_tarifa_envio,
     crear_reclamo,
     registrar_entrega,
 )
@@ -127,6 +129,14 @@ class DetalleObjetoOrganizacionView(OrganizacionRequeridaMixin, DetailView):
     context_object_name = "objeto"
     slug_url_kwarg = "uuid"
     slug_field = "uuid"
+
+    def get_context_data(self, **kwargs):
+        from django.conf import settings
+
+        context = super().get_context_data(**kwargs)
+        context["precio_envio"] = calcular_tarifa_envio(self.object)
+        context["precio_recoleccion"] = settings.RECOLECCION_MXN
+        return context
 
     def get_queryset(self):
         reclamos = Reclamo.objects.select_related("solicitante", "solicitud_envio_pago")
@@ -222,18 +232,11 @@ class RegistrarEntregaView(OrganizacionRequeridaMixin, View):
             uuid=uuid,
         )
         reclamo = get_object_or_404(Reclamo, objeto=objeto, uuid=reclamo_uuid)
-        con_envio = request.POST.get("con_envio") == "on"
-        direccion = request.POST.get("direccion_envio", "")
-        pago = SolicitudEnvioPago.objects.filter(reclamo=reclamo, estado=SolicitudEnvioPago.EstadoPago.PAGADO).first()
-        if con_envio:
-            direccion = pago.direccion_envio if pago else ""
         try:
             registrar_entrega(
                 reclamo=reclamo,
                 entregado_por=request.user,
-                con_envio=con_envio,
-                direccion_envio=direccion,
-                envio_pagado=bool(pago),
+                referencia_pago=request.POST.get("referencia_pago", ""),
             )
             messages.success(request, "Entrega registrada.")
         except ValidationError as exc:
@@ -252,10 +255,13 @@ class WebhookStripeView(View):
         except (ValueError, stripe.SignatureVerificationError):
             return HttpResponseBadRequest("Firma o payload de webhook inválido.")
 
-        if isinstance(evento, str):
-            evento = json.loads(evento)
-
         procesar_evento_stripe(evento)
+        if not evento.get("livemode") and evento.get("type") in {
+            "checkout.session.completed", "checkout.session.async_payment_succeeded",
+        }:
+            datos = evento["data"]["object"]
+            if datos.get("payment_status") == "paid" and datos.get("id"):
+                enviar_comprobante_confirmado(datos["id"])
         return HttpResponse(status=200)
 
 
@@ -325,6 +331,7 @@ class PagarEnvioView(OrganizacionRequeridaMixin, View):
                 direccion_envio=request.POST.get("direccion_envio", ""),
                 success_url=request.build_absolute_uri(f"{url}?pago=verificando"),
                 cancel_url=request.build_absolute_uri(url),
+                modalidad=request.POST.get("modalidad", SolicitudEnvioPago.Modalidad.ENVIO),
             )
             return redirect(sesion["url"])
         except ValidationError as exc:
@@ -332,6 +339,24 @@ class PagarEnvioView(OrganizacionRequeridaMixin, View):
         except stripe.StripeError:
             messages.error(request, "Stripe no pudo abrir el pago. Revisa la configuración de prueba o intenta de nuevo.")
         return redirect(url)
+
+
+class ComprobantePagoView(OrganizacionRequeridaMixin, View):
+    def get(self, request, slug, uuid, reclamo_uuid):
+        pago = get_object_or_404(
+            SolicitudEnvioPago.objects.select_related("reclamo__solicitante", "reclamo__objeto__organizacion"),
+            reclamo__objeto__organizacion=self.organizacion, reclamo__objeto__uuid=uuid,
+            reclamo__uuid=reclamo_uuid, reclamo__solicitante=request.user,
+            estado=SolicitudEnvioPago.EstadoPago.PAGADO, pagado_en__isnull=False,
+        )
+        if not pago.stripe_payment_intent_id:
+            raise Http404
+        respuesta = FileResponse(
+            BytesIO(generar_comprobante(pago)), as_attachment=True,
+            filename=f"obfinder-{reclamo_uuid}.pdf", content_type="application/pdf",
+        )
+        respuesta["Cache-Control"] = "private, no-store"
+        return respuesta
 
 
 class EditarObjetoOrganizacionView(OrganizacionRequeridaMixin, UpdateView):

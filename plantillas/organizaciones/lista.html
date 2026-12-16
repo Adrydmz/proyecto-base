@@ -1,40 +1,49 @@
 {% extends "_base.html" %}
+{% load static %}
 {% block titulo %}{% if solo_objetos %}Objetos{% else %}Organizaciones{% endif %}{% endblock %}
 {% block contenido %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-  <div>
-    <h1 class="h2 mb-1">{% if solo_objetos %}Objetos{% else %}Organizaciones{% endif %}</h1>
-    {% if solo_objetos %}<p class="text-muted mb-0">Elige una organización para abrir su catálogo.</p>{% endif %}
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+  <div class="section-intro">
+    <h1 class="display-6 mb-2">{% if solo_objetos %}Catálogos de objetos{% else %}Organizaciones{% endif %}</h1>
+    {% if solo_objetos %}
+      <p class="text-muted mb-0">Elige un espacio para consultar sus objetos encontrados.</p>
+    {% else %}
+      <p class="text-muted mb-0">Consulta tus solicitudes, accede a tu equipo o únete a una organización.</p>
+    {% endif %}
   </div>
-  {% if not solo_objetos and perms.organizaciones.crear_organizacion_como_lider %}
-    <a href="{% url 'organizaciones:crear' %}" class="btn btn-primary">Crear organización</a>
+  {% if user.is_authenticated and not solo_objetos %}
+    <a class="btn btn-primary" href="{% url 'organizaciones:crear' %}">Solicitar organización</a>
   {% endif %}
 </div>
-<div class="row g-3">
+<div class="row g-3 g-xl-4">
   {% for org in organizaciones %}
-    <div class="col-md-6 col-xl-4">
-      <article class="card h-100">
-        <div class="card-body d-flex flex-column">
-          <h2 class="h5">{{ org.nombre }}</h2>
-          <p class="text-muted">{{ org.get_tipo_display }}{% if not org.aprobada %} · Pendiente de aprobación{% endif %}</p>
+    <div class="col-sm-12 col-lg-6 col-xl-4">
+      <article class="card organization-card h-100">
+        <div class="card-body d-flex flex-column p-4">
+          <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+            <img class="dashboard-icon" src="{% static 'img/organizaciones_icono.png' %}" alt="">
+            <span class="org-state{% if org.operativa %} org-state-active{% endif %}">{% include "organizaciones/estado.html" %}</span>
+          </div>
+          <h2 class="h5 organization-name mb-1">{{ org.nombre }}</h2>
+          <p class="text-muted small mb-3">{{ org.get_tipo_display }}</p>
           <div class="d-flex flex-wrap gap-2 mt-auto">
-            {% if org.aprobada %}
+            {% if org.operativa %}
               {% if user.is_superuser or org.id in miembro_ids %}
-                <a class="btn btn-primary" href="{% url 'objetos:lista' slug=org.slug %}">Ver objetos</a>
+                <a class="btn btn-primary btn-sm" href="{% url 'objetos:lista' slug=org.slug %}">Ver catálogo</a>
               {% endif %}
               {% if user.is_superuser or org.id in encargadas_ids %}
-                <a class="btn btn-outline-secondary" href="{% url 'objetos:panel' slug=org.slug %}">Panel</a>
+                <a class="btn btn-outline-secondary btn-sm" href="{% url 'objetos:panel' slug=org.slug %}">Panel</a>
               {% endif %}
             {% endif %}
             {% if not solo_objetos %}
-              {% if user.is_superuser or org.id in encargadas_ids %}
-                <a class="btn btn-outline-primary" href="{% url 'organizaciones:miembros' slug=org.slug %}">Miembros y plan</a>
+              {% if user.is_superuser or org.id in encargadas_ids or org.creada_por_id == user.id %}
+                <a class="btn btn-outline-primary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">{% if org.operativa %}Administrar{% else %}Ver solicitud{% endif %}</a>
               {% elif org.id in miembro_ids %}
-                <a class="btn btn-outline-secondary" href="{% url 'organizaciones:miembros' slug=org.slug %}">Mi membresía</a>
+                <a class="btn btn-outline-secondary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">Mi membresía</a>
               {% elif user.is_authenticated %}
-                <a class="btn btn-primary" href="{% url 'organizaciones:miembros' slug=org.slug %}">Solicitar ingreso</a>
+                <a class="btn btn-primary btn-sm" href="{% url 'organizaciones:miembros' slug=org.slug %}">Solicitar ingreso</a>
               {% else %}
-                <a class="btn btn-outline-primary" href="{% url 'account_login' %}?next={% url 'organizaciones:miembros' slug=org.slug %}">Inicia sesión para unirte</a>
+                <a class="btn btn-outline-primary btn-sm" href="{% url 'account_login' %}?next={% url 'organizaciones:miembros' slug=org.slug %}">Iniciar sesión para unirme</a>
               {% endif %}
             {% endif %}
           </div>
@@ -42,14 +51,14 @@
       </article>
     </div>
   {% empty %}
-    <div class="col">
+    <div class="col"><div class="card card-body p-4">
       {% if solo_objetos %}
-        <p>Cuando se apruebe tu membresía, verás aquí el catálogo de la organización.</p>
-        <a class="btn btn-primary" href="{% url 'organizaciones:lista' %}">Explorar organizaciones</a>
+        <p>Los catálogos aparecerán cuando ingreses a una organización activa.</p>
+        <div><a class="btn btn-primary" href="{% url 'organizaciones:lista' %}">Explorar organizaciones</a></div>
       {% else %}
-        <p>Aún no hay organizaciones disponibles.</p>
+        <p class="mb-0">Aún no hay organizaciones disponibles.</p>
       {% endif %}
-    </div>
+    </div></div>
   {% endfor %}
 </div>
 {% endblock %}

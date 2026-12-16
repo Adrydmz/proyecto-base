@@ -1,17 +1,19 @@
+from datetime import datetime, timezone
+
 import stripe
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from objetos.pagos import configurar_stripe_pruebas
-from .models import Organizacion
+from .models import Membresia, Organizacion
 
 
 @transaction.atomic
 def crear_checkout_mensual(organizacion_id, correo, url):
     org = Organizacion.objects.select_for_update().get(pk=organizacion_id)
-    if org.plan_contratado:
-        raise ValidationError("Esta organización ya tiene un plan registrado en Stripe.")
+    if not org.aprobada or org.plan_contratado:
+        raise ValidationError("La organización requiere aprobación y solo puede tener un plan de Stripe a la vez.")
     precio_id = settings.STRIPE_PRECIO_MENSUAL_ID
     if not precio_id.startswith("price_"):
         raise ValidationError("El plan mensual de prueba requiere configurar su precio en Stripe.")
@@ -24,9 +26,14 @@ def crear_checkout_mensual(organizacion_id, correo, url):
             raise ValidationError("El pago se está verificando. Actualiza esta página en un momento.")
 
     precio = stripe.Price.retrieve(precio_id)
+    if not isinstance(precio, dict):
+        precio = precio.to_dict()
     recurrente = precio.get("recurring") or {}
-    if not precio.get("active") or recurrente.get("interval") != "month" or recurrente.get("interval_count") != 1:
-        raise ValidationError("Configura un precio activo con un intervalo de un mes.")
+    if (
+        not precio.get("active") or recurrente.get("interval") != "month"
+        or recurrente.get("interval_count") != 1 or not precio.get("unit_amount")
+    ):
+        raise ValidationError("Configura un precio de pago activo con un intervalo de un mes.")
     sesion = stripe.checkout.Session.create(
         mode="subscription",
         payment_method_types=["card"],
@@ -48,19 +55,52 @@ def actualizar_plan_stripe(tipo, datos):
         )
         return
     if tipo == "checkout.session.completed" and datos.get("mode") == "subscription":
+        if datos.get("payment_status") != "paid" or not datos.get("amount_total"):
+            return
         org = Organizacion.objects.select_for_update().filter(
-            stripe_plan_checkout_id=datos["id"]
+            stripe_plan_checkout_id=datos["id"], aprobada=True
         ).first()
         plan_id = datos.get("subscription")
+        if org and plan_id:
+            configurar_stripe_pruebas()
+            plan = stripe.Subscription.retrieve(plan_id)
+            if not isinstance(plan, dict):
+                plan = plan.to_dict()
+            items = plan.get("items", {}).get("data", [])
+            fin = items[0].get("current_period_end") if items else None
+            fin = fin or plan.get("current_period_end")
+            if not fin:
+                raise ValueError("Stripe no informó el fin del período pagado.")
+            org.stripe_plan_id = plan_id
+            org.stripe_plan_estado = plan["status"]
+            _ampliar_vigencia(org, fin)
+            org.save(update_fields=["stripe_plan_id", "stripe_plan_estado", "plan_pagado_hasta"])
+            Membresia.objects.update_or_create(
+                organizacion=org, usuario_id=org.creada_por_id,
+                defaults={"activa": True, "rol": Membresia.Rol.ENCARGADO},
+            )
+    elif tipo == "invoice.paid" and datos.get("amount_paid", 0) > 0:
+        parent = datos.get("parent") or {}
+        plan_id = datos.get("subscription") or (parent.get("subscription_details") or {}).get("subscription")
+        if not plan_id:
+            return
+        org = Organizacion.objects.select_for_update().filter(stripe_plan_id=plan_id).first()
+        lineas = datos.get("lines", {}).get("data", [])
+        fin = max((linea["period"]["end"] for linea in lineas if linea.get("period")), default=0)
+        if org and fin:
+            _ampliar_vigencia(org, fin)
+            org.save(update_fields=["plan_pagado_hasta"])
     elif tipo in {"customer.subscription.updated", "customer.subscription.deleted"}:
         plan_id = datos["id"]
         org = Organizacion.objects.select_for_update().filter(stripe_plan_id=plan_id).first()
-    else:
-        return
+        if org:
+            configurar_stripe_pruebas()
+            plan = stripe.Subscription.retrieve(plan_id)
+            org.stripe_plan_estado = plan["status"]
+            org.save(update_fields=["stripe_plan_estado"])
 
-    if org and plan_id:
-        configurar_stripe_pruebas()
-        plan = stripe.Subscription.retrieve(plan_id)
-        org.stripe_plan_id = plan_id
-        org.stripe_plan_estado = plan["status"]
-        org.save(update_fields=["stripe_plan_id", "stripe_plan_estado"])
+
+def _ampliar_vigencia(org, fin):
+    fecha = datetime.fromtimestamp(fin, tz=timezone.utc)
+    if org.plan_pagado_hasta is None or org.plan_pagado_hasta < fecha:
+        org.plan_pagado_hasta = fecha

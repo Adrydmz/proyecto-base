@@ -87,32 +87,52 @@
 
         {% if reclamo.estado == "aprobado" %}
           {% with pago=reclamo.solicitud_envio_pago %}
-            {% if pago %}
-              <p>Pago de envío <strong>{{ pago.get_estado_display }}</strong> · ${{ pago.monto_mxn }} MXN</p>
-              {% if pago.estado == "pendiente" %}
-                <p class="text-muted">Si elegiste OXXO, paga el cupón y espera la confirmación de Stripe.</p>
-              {% endif %}
-            {% elif request.GET.pago == "verificando" %}
-              <p class="text-muted">Estamos esperando la confirmación del pago.</p>
-            {% endif %}
-            {% if objeto.estado == "reclamo_aprobado" %}
-              {% if reclamo.solicitante_id == user.id and pago.estado != "pagado" %}
-                <form method="post" class="border rounded p-3 mb-3" action="{% url 'objetos:pagar_envio' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}">
-                  {% csrf_token %}
-                  <label class="form-label" for="direccion-{{ reclamo.pk }}">Dirección para el envío a domicilio</label>
-                  <input class="form-control mb-2" id="direccion-{{ reclamo.pk }}" name="direccion_envio" maxlength="255" value="{{ pago.direccion_envio|default:'' }}" required>
-                  <button class="btn btn-primary" type="submit">Abrir Stripe Checkout de prueba</button>
-                </form>
-              {% endif %}
-              {% if puede_registrar and reclamo.revisado_por_id != user.id %}
+            {% if pago.estado == "pagado" and pago.stripe_payment_intent_id %}
+              <div class="p-3 border rounded mb-3">
+                <h3 class="h6">Pago confirmado · {{ pago.get_modalidad_display }}</h3>
+                <p class="mb-1">${{ pago.monto_mxn }} MXN</p>
+                <p class="mb-2">{% if pago.modalidad == "recoleccion" %}Recoger en{% else %}Enviar a{% endif %} {{ pago.direccion_envio }}</p>
+                {% if reclamo.solicitante_id == user.id and pago.stripe_payment_intent_id %}
+                  <p class="small text-break mb-2">ID de pago <strong>{{ pago.stripe_payment_intent_id }}</strong></p>
+                  <a class="btn btn-sm btn-outline-primary" href="{% url 'objetos:comprobante' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}">Descargar comprobante PDF</a>
+                {% endif %}
+              </div>
+              {% if objeto.estado == "reclamo_aprobado" and puede_registrar and reclamo.revisado_por_id != user.id %}
                 <form method="post" class="border rounded p-3" action="{% url 'objetos:registrar_entrega' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}">
                   {% csrf_token %}
-                  {% if pago.estado == "pagado" %}
-                    <label class="d-block mb-2"><input type="checkbox" name="con_envio" checked> Entregar por envío a {{ pago.direccion_envio }}</label>
-                  {% endif %}
-                  <button class="btn btn-outline-primary" type="submit">Marcar como entregado</button>
+                  <label class="form-label" for="referencia-{{ reclamo.pk }}">ID de pago que aparece en el comprobante</label>
+                  <input class="form-control mb-2" id="referencia-{{ reclamo.pk }}" name="referencia_pago" maxlength="255" required autocomplete="off">
+                  <button class="btn btn-outline-primary" type="submit">Verificar pago y registrar entrega</button>
                 </form>
               {% endif %}
+            {% elif objeto.estado == "reclamo_aprobado" and reclamo.solicitante_id == user.id %}
+              {% if pago.estado == "pendiente" or request.GET.pago == "verificando" %}
+                <p class="text-muted">Esperando la confirmación de Stripe. Si elegiste OXXO, paga el cupón para completar la solicitud.</p>
+              {% endif %}
+              <div class="row g-2">
+                {% if organizacion.punto_recoleccion %}
+                  <div class="col-lg-6">
+                    <form method="post" class="border rounded p-3 h-100" action="{% url 'objetos:pagar_envio' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}">
+                      {% csrf_token %}
+                      <input type="hidden" name="modalidad" value="recoleccion">
+                      <h3 class="h6">Recoger en persona</h3>
+                      <p class="small text-muted">Recibirás la ubicación y el comprobante al confirmar el pago de prueba.</p>
+                      <button class="btn btn-primary" type="submit">Pagar ${{ precio_recoleccion|floatformat:2 }} MXN</button>
+                    </form>
+                  </div>
+                {% endif %}
+                <div class="col-lg-6">
+                  <form method="post" class="border rounded p-3 h-100" action="{% url 'objetos:pagar_envio' slug=organizacion.slug uuid=objeto.uuid reclamo_uuid=reclamo.uuid %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="modalidad" value="envio">
+                    <h3 class="h6">Enviar a domicilio</h3>
+                    <label class="form-label" for="direccion-{{ reclamo.pk }}">Dirección de envío</label>
+                    <input class="form-control mb-2" id="direccion-{{ reclamo.pk }}" name="direccion_envio" maxlength="255" value="{% if pago.modalidad == "envio" %}{{ pago.direccion_envio }}{% endif %}" required>
+                    <button class="btn btn-outline-primary" type="submit">Pagar ${{ precio_envio|floatformat:2 }} MXN</button>
+                  </form>
+                </div>
+              </div>
+              {% include "objetos/tarjeta_prueba.html" %}
             {% endif %}
           {% endwith %}
         {% endif %}

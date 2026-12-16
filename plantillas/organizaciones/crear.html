@@ -1,17 +1,18 @@
 {% extends "_base.html" %}
 {% load crispy_forms_tags %}
 
-{% block titulo %}Nueva organización{% endblock titulo %}
+{% block titulo %}Solicitar organización{% endblock titulo %}
 
 {% block contenido %}
   <div class="row justify-content-center">
     <div class="col-md-8 col-lg-6">
-      <h1 class="h3 mb-4">Nueva organización</h1>
+      <h1 class="h3 mb-2">Solicitar organización</h1>
+      <p class="text-muted mb-4">La plataforma revisará la solicitud antes de enviarte al pago de prueba. El rol de líder se activa cuando Stripe confirma el primer mes.</p>
       <form method="post">
         {% csrf_token %}
         {{ form|crispy }}
         <div class="d-flex gap-2 mt-3">
-          <button type="submit" class="btn btn-primary">Guardar</button>
+          <button type="submit" class="btn btn-primary">Enviar solicitud</button>
           <a href="{% url 'organizaciones:lista' %}" class="btn btn-outline-secondary">Cancelar</a>
         </div>
       </form>

@@ -3,7 +3,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import EntregaObjeto, HistorialEstadoObjeto, ObjetoEncontrado, Reclamo
+from .models import EntregaObjeto, HistorialEstadoObjeto, ObjetoEncontrado, Reclamo, SolicitudEnvioPago
 
 TARIFAS_ENVIO = {
     (ObjetoEncontrado.Tamano.CHICO, ObjetoEncontrado.ZonaEnvio.LOCAL): Decimal("90.00"),
@@ -178,9 +178,7 @@ def aprobar_reclamo(
 def registrar_entrega(
     reclamo: Reclamo,
     entregado_por,
-    con_envio: bool = False,
-    direccion_envio: str = "",
-    envio_pagado: bool = False,
+    referencia_pago: str = "",
 ) -> EntregaObjeto:
     reclamo = Reclamo.objects.select_for_update().select_related("objeto").get(pk=reclamo.pk)
     if reclamo.estado != Reclamo.Estado.APROBADO:
@@ -195,18 +193,22 @@ def registrar_entrega(
             "Quien registra la entrega debe ser una persona distinta de quien aprobó el reclamo."
         )
 
-    monto = calcular_tarifa_envio(reclamo.objeto) if con_envio else Decimal("0.00")
-    if con_envio and not envio_pagado:
-        raise ValidationError("El envío a domicilio se prepara solo después del pago.")
+    pago = SolicitudEnvioPago.objects.filter(
+        reclamo=reclamo, estado=SolicitudEnvioPago.EstadoPago.PAGADO,
+        stripe_payment_intent_id=referencia_pago.strip(),
+    ).exclude(stripe_payment_intent_id="").first()
+    if not pago:
+        raise ValidationError("El ID del comprobante debe coincidir con el pago confirmado para este reclamo.")
+    con_envio = pago.modalidad == SolicitudEnvioPago.Modalidad.ENVIO
 
     entrega = EntregaObjeto.objects.create(
         objeto=reclamo.objeto,
         reclamo=reclamo,
         entregado_por=entregado_por,
         con_envio=con_envio,
-        direccion_envio=direccion_envio.strip(),
-        monto_envio_mxn=monto,
-        envio_pagado=envio_pagado if con_envio else False,
+        direccion_envio=pago.direccion_envio if con_envio else "",
+        monto_envio_mxn=pago.monto_mxn if con_envio else Decimal("0.00"),
+        envio_pagado=con_envio,
     )
 
     cambiar_estado_objeto(

@@ -31,11 +31,14 @@ class Organizacion(models.Model):
     stripe_plan_checkout_id = models.CharField(max_length=255, blank=True)
     stripe_plan_id = models.CharField(max_length=255, blank=True)
     stripe_plan_estado = models.CharField(max_length=32, blank=True)
+    requiere_plan = models.BooleanField(default=False)
+    plan_pagado_hasta = models.DateTimeField(null=True, blank=True)
+    punto_recoleccion = models.CharField(max_length=255, blank=True)
 
     class Meta:
         ordering = ["nombre"]
         permissions = [
-            ("crear_organizacion_como_lider", "Puede crear organizaciones como líder"),
+            ("aprobar_solicitud_organizacion", "Puede aprobar solicitudes de organización"),
         ]
 
     @property
@@ -43,6 +46,19 @@ class Organizacion(models.Model):
         return bool(self.stripe_plan_id) and self.stripe_plan_estado not in {
             "canceled", "incomplete_expired",
         }
+
+    @property
+    def operativa(self):
+        return self.aprobada and (
+            not self.requiere_plan
+            or (self.plan_pagado_hasta is not None and self.plan_pagado_hasta > timezone.now())
+        )
+
+    @classmethod
+    def operativas(cls):
+        return cls.objects.filter(aprobada=True).filter(
+            models.Q(requiere_plan=False) | models.Q(plan_pagado_hasta__gt=timezone.now())
+        )
 
     def __str__(self):
         return self.nombre

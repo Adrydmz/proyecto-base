@@ -232,6 +232,10 @@ class EntregaObjeto(models.Model):
 
 
 class SolicitudEnvioPago(models.Model):
+    class Modalidad(models.TextChoices):
+        ENVIO = "envio", "Envío a domicilio"
+        RECOLECCION = "recoleccion", "Recolección en persona"
+
     class EstadoPago(models.TextChoices):
         PENDIENTE = "pendiente", "Pendiente"
         PAGADO = "pagado", "Pagado"
@@ -244,6 +248,8 @@ class SolicitudEnvioPago(models.Model):
         related_name="solicitud_envio_pago",
     )
     direccion_envio = models.CharField(max_length=255)
+    modalidad = models.CharField(max_length=12, choices=Modalidad.choices, default=Modalidad.ENVIO)
+    comprobante_enviado_en = models.DateTimeField(null=True, blank=True)
     monto_mxn = models.DecimalField(max_digits=8, decimal_places=2)
     estado = models.CharField(
         max_length=15, choices=EstadoPago.choices, default=EstadoPago.PENDIENTE

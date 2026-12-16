@@ -33,19 +33,20 @@ class ListaOrganizacionesView(ListView):
     def get_queryset(self):
         user = self.request.user
         self.roles = {}
-        organizaciones = Organizacion.objects.all()
+        operativas = Organizacion.operativas()
         if user.is_authenticated and not user.is_superuser:
             self.roles = dict(Membresia.objects.filter(
                 usuario=user, activa=True
             ).values_list("organizacion_id", "rol"))
         if self.solo_objetos:
-            if not user.is_superuser:
-                organizaciones = organizaciones.filter(pk__in=self.roles)
-            return organizaciones.filter(aprobada=True)
+            return operativas if user.is_superuser else operativas.filter(pk__in=self.roles)
         if user.is_superuser:
-            return organizaciones
-        encargadas = [pk for pk, rol in self.roles.items() if rol == Membresia.Rol.ENCARGADO]
-        return organizaciones.filter(Q(aprobada=True) | Q(pk__in=encargadas))
+            return Organizacion.objects.all()
+        if user.is_authenticated:
+            return Organizacion.objects.filter(
+                Q(pk__in=operativas) | Q(creada_por=user) | Q(pk__in=self.roles)
+            )
+        return operativas
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -66,32 +67,21 @@ class CrearOrganizacionView(LoginRequiredMixin, CreateView):
     fields = ["nombre", "tipo"]
     template_name = "organizaciones/crear.html"
 
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not request.user.has_perm(
-            "organizaciones.crear_organizacion_como_lider"
-        ):
-            raise PermissionDenied("La plataforma debe autorizarte como líder.")
-        return super().dispatch(request, *args, **kwargs)
-
     @transaction.atomic
     def form_valid(self, form):
         org = form.save(commit=False)
         base_slug = slugify(org.nombre) or "organizacion"
         org.slug = f"{base_slug}-{uuid4().hex[:16]}"
         org.creada_por = self.request.user
+        org.requiere_plan = True
         org.save()
-        Membresia.objects.create(
-            organizacion=org, usuario=self.request.user, rol=Membresia.Rol.ENCARGADO
-        )
-        messages.success(
-            self.request, "Organización registrada. La plataforma debe aprobar su publicación."
-        )
-        return redirect("organizaciones:lista")
+        messages.success(self.request, "Recibimos tu solicitud. Podrás revisar el plan cuando la plataforma la apruebe.")
+        return redirect("organizaciones:miembros", slug=org.slug)
 
 
 class InvitarMiembroView(LoginRequiredMixin, View):
     def post(self, request, slug):
-        organizacion = get_object_or_404(Organizacion, slug=slug, aprobada=True)
+        organizacion = get_object_or_404(Organizacion.operativas(), slug=slug)
         _requerir_encargado(request.user, organizacion)
         formulario = forms.EmailField()
         try:
@@ -101,8 +91,6 @@ class InvitarMiembroView(LoginRequiredMixin, View):
             return redirect("organizaciones:miembros", slug=slug)
         rol = request.POST.get("rol", Membresia.Rol.USUARIO)
         if rol not in dict(Membresia.Rol.choices):
-            raise PermissionDenied
-        if rol == Membresia.Rol.ENCARGADO and not request.user.is_superuser:
             raise PermissionDenied
 
         invitacion = InvitacionOrganizacion.objects.create(
@@ -143,14 +131,14 @@ class InvitarMiembroView(LoginRequiredMixin, View):
 
 class AceptarInvitacionView(LoginRequiredMixin, View):
     def get(self, request, token):
-        invitacion = get_object_or_404(InvitacionOrganizacion, token=token, organizacion__aprobada=True)
+        invitacion = get_object_or_404(InvitacionOrganizacion, token=token, organizacion__in=Organizacion.operativas())
         return render(request, "organizaciones/aceptar.html", {"invitacion": invitacion})
 
     @transaction.atomic
     def post(self, request, token):
         pendiente = get_object_or_404(InvitacionOrganizacion, token=token)
         org = get_object_or_404(
-            Organizacion.objects.select_for_update(), pk=pendiente.organizacion_id, aprobada=True
+            Organizacion.operativas().select_for_update(), pk=pendiente.organizacion_id
         )
         invitacion = get_object_or_404(
             InvitacionOrganizacion.objects.select_for_update(),
@@ -167,11 +155,12 @@ class AceptarInvitacionView(LoginRequiredMixin, View):
             ) and not _hay_cupo(org):
                 messages.error(request, "La organización alcanzó el cupo de miembros.")
                 return redirect("organizaciones:miembros", slug=org.slug)
-            Membresia.objects.update_or_create(
-                organizacion=invitacion.organizacion,
-                usuario=request.user,
-                defaults={"rol": invitacion.rol, "activa": True},
-            )
+            if not actual:
+                Membresia.objects.update_or_create(
+                    organizacion=invitacion.organizacion,
+                    usuario=request.user,
+                    defaults={"rol": invitacion.rol, "activa": True},
+                )
             invitacion.marcar_usada()
             messages.success(request, f"Te uniste a {invitacion.organizacion.nombre}.")
         else:
@@ -196,13 +185,13 @@ def _requerir_encargado(user, organizacion):
     membresia = _membresia_activa(user, organizacion)
     if membresia is None:
         raise Http404
-    if membresia.rol != Membresia.Rol.ENCARGADO:
+    if not organizacion.operativa or membresia.rol != Membresia.Rol.ENCARGADO:
         raise PermissionDenied("Solo los líderes de la organización pueden realizar esta acción.")
 
 
 class EditarOrganizacionView(LoginRequiredMixin, UpdateView):
     model = Organizacion
-    fields = ["nombre", "tipo", "cupo_suscripciones"]
+    fields = ["nombre", "tipo", "cupo_suscripciones", "punto_recoleccion"]
     template_name = "organizaciones/editar.html"
     slug_url_kwarg = "slug"
     slug_field = "slug"
@@ -210,6 +199,8 @@ class EditarOrganizacionView(LoginRequiredMixin, UpdateView):
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
         form.fields["cupo_suscripciones"].label = "Cupo de miembros con rol Usuario"
+        form.fields["punto_recoleccion"].label = "Punto de recolección"
+        form.fields["punto_recoleccion"].help_text = "Dirección y oficina o ventanilla que aparecerán en el comprobante."
         return form
 
     def get_object(self, queryset=None):
@@ -226,14 +217,18 @@ class GestionarMiembrosView(LoginRequiredMixin, View):
     def get(self, request, slug):
         org = get_object_or_404(Organizacion, slug=slug)
         membresia = _membresia_activa(request.user, org)
-        gestor = request.user.is_superuser or (membresia and membresia.rol == Membresia.Rol.ENCARGADO)
-        if not org.aprobada and not gestor:
+        propietario = org.creada_por_id == request.user.pk
+        gestor = org.operativa and (
+            request.user.is_superuser or (membresia and membresia.rol == Membresia.Rol.ENCARGADO)
+        )
+        if not org.operativa and not (propietario or membresia or request.user.is_superuser):
             raise Http404
         solicitudes = org.solicitudes_suscripcion.select_related("usuario")
         return render(request, "organizaciones/miembros.html", {
             "organizacion": org,
             "membresia_actual": membresia,
             "es_encargado": gestor,
+            "puede_pagar_plan": propietario or request.user.is_superuser,
             "solicitud_propia": solicitudes.filter(usuario=request.user).first(),
             "solicitudes": solicitudes.filter(estado=SolicitudSuscripcion.Estado.PENDIENTE) if gestor else (),
             "membresias": org.membresias.filter(activa=True).select_related("usuario") if gestor else (),
@@ -244,7 +239,7 @@ class GestionarMiembrosView(LoginRequiredMixin, View):
 class SolicitarSuscripcionView(LoginRequiredMixin, View):
     @transaction.atomic
     def post(self, request, slug):
-        org = get_object_or_404(Organizacion.objects.select_for_update(), slug=slug, aprobada=True)
+        org = get_object_or_404(Organizacion.operativas().select_for_update(), slug=slug)
         if _membresia_activa(request.user, org) is None:
             nota = request.POST.get("nota", "").strip()
             if len(nota) > 200:
@@ -260,7 +255,7 @@ class SolicitarSuscripcionView(LoginRequiredMixin, View):
 class ResolverMembresiaView(LoginRequiredMixin, View):
     @transaction.atomic
     def post(self, request, slug, solicitud_id):
-        org = get_object_or_404(Organizacion.objects.select_for_update(), slug=slug, aprobada=True)
+        org = get_object_or_404(Organizacion.operativas().select_for_update(), slug=slug)
         _requerir_encargado(request.user, org)
         solicitud = get_object_or_404(org.solicitudes_suscripcion, pk=solicitud_id)
         accion = request.POST.get("accion")
@@ -293,7 +288,9 @@ class PagarPlanView(LoginRequiredMixin, View):
         from .pagos import crear_checkout_mensual
 
         org = get_object_or_404(Organizacion, slug=slug, aprobada=True)
-        _requerir_encargado(request.user, org)
+        if org.creada_por_id != request.user.pk and not request.user.is_superuser:
+            _requerir_encargado(request.user, org)
+            raise PermissionDenied("El titular de la organización gestiona el cobro del plan.")
         url = request.build_absolute_uri(reverse("organizaciones:miembros", kwargs={"slug": slug}))
         try:
             return redirect(crear_checkout_mensual(org.pk, request.user.email, url))
@@ -301,6 +298,26 @@ class PagarPlanView(LoginRequiredMixin, View):
             messages.error(request, exc.messages[0])
         except stripe.StripeError:
             messages.error(request, "Stripe no pudo abrir el pago. Intenta de nuevo.")
+        return redirect("organizaciones:miembros", slug=slug)
+
+
+class CambiarRolMiembroView(LoginRequiredMixin, View):
+    @transaction.atomic
+    def post(self, request, slug, membresia_id):
+        org = get_object_or_404(Organizacion.operativas().select_for_update(), slug=slug)
+        _requerir_encargado(request.user, org)
+        miembro = get_object_or_404(org.membresias, pk=membresia_id, activa=True)
+        nuevo_rol = request.POST.get("rol")
+        if miembro.usuario_id in {request.user.pk, org.creada_por_id}:
+            raise PermissionDenied("El rol del titular y el propio se gestionan por separado.")
+        if nuevo_rol not in Membresia.Rol.values:
+            raise PermissionDenied
+        if nuevo_rol == Membresia.Rol.USUARIO and miembro.rol != nuevo_rol and not _hay_cupo(org):
+            messages.error(request, "La organización alcanzó el cupo de miembros con rol Usuario.")
+        else:
+            miembro.rol = nuevo_rol
+            miembro.save(update_fields=["rol"])
+            messages.success(request, "Rol actualizado.")
         return redirect("organizaciones:miembros", slug=slug)
 
 

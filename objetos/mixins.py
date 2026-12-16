@@ -23,9 +23,8 @@ class OrganizacionRequeridaMixin:
         if not request.user.is_authenticated:
             return redirect_to_login(request.get_full_path(), reverse("account_login"))
         self.organizacion = get_object_or_404(
-            Organizacion,
+            Organizacion.operativas(),
             slug=kwargs["slug"],
-            aprobada=True,
         )
         self.membresia = Membresia.objects.filter(
             organizacion=self.organizacion, usuario=request.user, activa=True

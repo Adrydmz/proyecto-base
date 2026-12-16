@@ -1,0 +1,1 @@
+{% if org.operativa %}Activa{% elif not org.aprobada %}En revisión{% elif org.plan_pagado_hasta %}Vigencia terminada{% else %}Pendiente de pago{% endif %}

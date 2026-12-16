@@ -1,5 +1,6 @@
 from datetime import timedelta
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
@@ -155,12 +156,50 @@ class StripePagosYWebhookTests(TestCase):
 
         evento_pagado = {
             "id": "evt_pagado", "type": "checkout.session.async_payment_succeeded",
-            "data": {"object": {"id": "cs_test_oxxo", "payment_status": "paid"}},
+            "data": {"object": {
+                "id": "cs_test_oxxo", "payment_status": "paid", "currency": "mxn",
+                "amount_total": 18000, "payment_intent": "pi_oxxo",
+            }},
         }
         self.assertTrue(procesar_evento_stripe(evento_pagado))
         self.assertFalse(procesar_evento_stripe(evento_pagado))
         self.solicitud.refresh_from_db()
         self.assertEqual(self.solicitud.estado, SolicitudEnvioPago.EstadoPago.PAGADO)
+
+    @override_settings(STRIPE_WEBHOOK_SECRET="whsec_demo")
+    def test_webhook_firmado_habilita_y_envia_pdf_de_recoleccion_una_vez(self):
+        self.solicitante.email = "solicitante@example.test"
+        self.solicitante.save(update_fields=["email"])
+        Membresia.objects.create(organizacion=self.org, usuario=self.solicitante)
+        self.solicitud.modalidad = SolicitudEnvioPago.Modalidad.RECOLECCION
+        self.solicitud.direccion_envio = "Módulo A"
+        self.solicitud.stripe_session_id = "cs_recoleccion"
+        self.solicitud.save(update_fields=["modalidad", "direccion_envio", "stripe_session_id"])
+        self.client.force_login(self.solicitante)
+        comprobante = reverse("objetos:comprobante", args=[self.org.slug, self.objeto.uuid, self.reclamo.uuid])
+        self.assertEqual(self.client.get(comprobante).status_code, 404)
+
+        payload = json.dumps({
+            "object": "event", "id": "evt_recoleccion", "livemode": False,
+            "type": "checkout.session.completed", "data": {"object": {
+                "id": "cs_recoleccion", "mode": "payment", "payment_status": "paid",
+                "currency": "mxn", "amount_total": 18000, "payment_intent": "pi_recoleccion",
+            }},
+        })
+        timestamp = int(time())
+        sello = hmac.new(b"whsec_demo", f"{timestamp}.{payload}".encode(), hashlib.sha256).hexdigest()
+        ruta = reverse("webhook_stripe")
+        self.assertEqual(self.client.post(ruta, payload, content_type="application/json").status_code, 400)
+        for _ in range(2):
+            respuesta = self.client.post(
+                ruta, payload, content_type="application/json", HTTP_STRIPE_SIGNATURE=f"t={timestamp},v1={sello}"
+            )
+            self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].attachments[0].mimetype, "application/pdf")
+        respuesta = self.client.get(comprobante)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(b"".join(respuesta.streaming_content).startswith(b"%PDF-"))
 
 
 class CacheResumenYConsultasTests(TestCase):
@@ -358,12 +397,21 @@ class ReglasObjetosPerdidosTest(TestCase):
     def test_entrega_debe_ser_por_persona_distinta_a_quien_aprobo(self):
         reclamo = crear_reclamo(self.objeto, self.solicitante, "Respuesta correcta")
         aprobar_reclamo(reclamo, self.personal_a, "Aprobado por personal_a")
+        pago = SolicitudEnvioPago.objects.create(
+            reclamo=reclamo, modalidad=SolicitudEnvioPago.Modalidad.RECOLECCION,
+            direccion_envio="Ventanilla de objetos perdidos", monto_mxn=Decimal("50.00"),
+            estado=SolicitudEnvioPago.EstadoPago.PAGADO, stripe_payment_intent_id="pi_recoleccion",
+            pagado_en=timezone.now(),
+        )
 
         with self.assertRaises(ValidationError):
-            registrar_entrega(reclamo, entregado_por=self.personal_a)
+            registrar_entrega(reclamo, self.personal_a, pago.stripe_payment_intent_id)
+        with self.assertRaises(ValidationError):
+            registrar_entrega(reclamo, self.personal_b, "pi_otro_reclamo")
 
-        entrega = registrar_entrega(reclamo, entregado_por=self.personal_b)
+        entrega = registrar_entrega(reclamo, self.personal_b, pago.stripe_payment_intent_id)
         self.assertEqual(entrega.objeto.estado, ObjetoEncontrado.Estado.ENTREGADO)
+        self.assertFalse(entrega.con_envio)
 
     def test_transicion_invalida_rechazada_y_guarda_historial(self):
         with self.assertRaises(ValidationError):
@@ -411,3 +459,7 @@ def test_cache_resumen_y_control_de_consultas(self):
         tercer_resumen = obtener_resumen_organizacion(self.org.id)
 
     self.assertEqual(tercer_resumen["resumen_general"]["total_sin_reclamar"], 1)
+import hashlib
+import hmac
+import json
+from time import time
